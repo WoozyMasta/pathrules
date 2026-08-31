@@ -69,6 +69,7 @@ func (m *Matcher) decideNormalized(candidate string, isDir bool) MatchResult {
 		res.Matched = true
 		res.RuleIndex = i
 		res.Included = v.source.Action == ActionInclude
+
 		break
 	}
 

@@ -82,6 +82,7 @@ func compileRule(rule Rule, opts MatcherOptions) (compiledRule, error) {
 	pattern = strings.TrimPrefix(pattern, "/")
 	pattern = strings.TrimSuffix(pattern, "/")
 	pattern = strings.Trim(pattern, "/")
+
 	if pattern == "" {
 		return compiledRule{}, fmt.Errorf("%w: empty after normalization (%q)", ErrInvalidPattern, rule.Pattern)
 	}
@@ -103,6 +104,7 @@ func compileRule(rule Rule, opts MatcherOptions) (compiledRule, error) {
 		}
 
 		cr.compileStrategy = strat
+
 		return cr, nil
 	}
 
@@ -149,17 +151,20 @@ func compilePatternStrategy(pattern, origPattern string, anchored, dirOnly, esca
 			// Component-only rules can avoid regexp completely for exact and simple wildcard cases.
 			if !hasMeta {
 				s.componentExact = pattern
+
 				return s, nil
 			}
 
 			if !hasCharClass {
 				s.componentGlob = newSegmentPattern(pattern)
+
 				return s, nil
 			}
 		} else {
 			// Path rules get similar fast paths first: exact match, then segmented wildcard matching.
 			if !hasMeta {
 				s.pathExact = pattern
+
 				return s, nil
 			}
 
@@ -167,12 +172,14 @@ func compilePatternStrategy(pattern, origPattern string, anchored, dirOnly, esca
 				// Trailing "/**" is common and can be matched as "prefix directory + any descendants".
 				if prefix != "" && canUseSimplePathSegments(prefix) {
 					s.pathPrefixSegments = compilePathSegments(prefix)
+
 					return s, nil
 				}
 			}
 
 			if canUseSimplePathSegments(pattern) {
 				s.pathSegments = compilePathSegments(pattern)
+
 				return s, nil
 			}
 		}
@@ -183,15 +190,17 @@ func compilePatternStrategy(pattern, origPattern string, anchored, dirOnly, esca
 	if !s.hasSlash {
 		re, err := regexp.Compile("^" + globToRegexComponent(pattern, forceRegex) + "$")
 		if err != nil {
-			return compileStrategy{}, fmt.Errorf("%w: compile component %q: %v", ErrInvalidPattern, origPattern, err)
+			return compileStrategy{}, fmt.Errorf("%w: compile component %q: %w", ErrInvalidPattern, origPattern, err)
 		}
 
 		s.componentRE = re
+
 		return s, nil
 	}
 
 	body := globToRegexPath(pattern, forceRegex)
 	rePrefix := `(?:^|.*/)`
+
 	if anchored {
 		rePrefix = `^`
 	}
@@ -199,19 +208,21 @@ func compilePatternStrategy(pattern, origPattern string, anchored, dirOnly, esca
 	if dirOnly {
 		re, err := regexp.Compile(rePrefix + body + `(?:/.*)?$`)
 		if err != nil {
-			return compileStrategy{}, fmt.Errorf("%w: compile dir pattern %q: %v", ErrInvalidPattern, origPattern, err)
+			return compileStrategy{}, fmt.Errorf("%w: compile dir pattern %q: %w", ErrInvalidPattern, origPattern, err)
 		}
 
 		s.pathDirRE = re
+
 		return s, nil
 	}
 
 	re, err := regexp.Compile(rePrefix + body + `$`)
 	if err != nil {
-		return compileStrategy{}, fmt.Errorf("%w: compile path pattern %q: %v", ErrInvalidPattern, origPattern, err)
+		return compileStrategy{}, fmt.Errorf("%w: compile path pattern %q: %w", ErrInvalidPattern, origPattern, err)
 	}
 
 	s.pathRE = re
+
 	return s, nil
 }
 
@@ -381,6 +392,7 @@ func matchSimpleWildcard(pattern string, input string) bool {
 		if pIdx < len(pattern) && (pattern[pIdx] == '?' || pattern[pIdx] == input[sIdx]) {
 			pIdx++
 			sIdx++
+
 			continue
 		}
 
@@ -389,6 +401,7 @@ func matchSimpleWildcard(pattern string, input string) bool {
 			starPattern = pIdx
 			pIdx++
 			starInput = sIdx
+
 			continue
 		}
 
@@ -398,6 +411,7 @@ func matchSimpleWildcard(pattern string, input string) bool {
 			pIdx = starPattern + 1
 			starInput++
 			sIdx = starInput
+
 			continue
 		}
 
@@ -555,6 +569,7 @@ func containsDirPath(pattern string, candidate string, isDir bool) bool {
 		beforeOK := idx == 0 || candidate[idx-1] == '/'
 		after := idx + len(pattern)
 		afterOK := after == len(candidate) || candidate[after] == '/'
+
 		if beforeOK && afterOK {
 			if after < len(candidate) {
 				return true
@@ -578,6 +593,7 @@ func matchDirOnlyComponentExact(component string, candidate string, isDir bool) 
 	}
 
 	start := 0
+
 	for i := 0; i <= len(candidate); i++ {
 		if i != len(candidate) && candidate[i] != '/' {
 			continue
@@ -607,6 +623,7 @@ func matchDirOnlyComponentPattern(pattern segmentPattern, candidate string, isDi
 	}
 
 	start := 0
+
 	for i := 0; i <= len(candidate); i++ {
 		if i != len(candidate) && candidate[i] != '/' {
 			continue
@@ -637,11 +654,13 @@ func globToRegexComponent(pat string, escaping bool) string {
 	for i := 0; i < len(pat); i++ {
 		if next, ok := appendEscapedLiteralRegex(pat, i, escaping, &b); ok {
 			i = next
+
 			continue
 		}
 
 		if next, ok := appendCharClassRegex(pat, i, &b); ok {
 			i = next
+
 			continue
 		}
 
@@ -652,6 +671,7 @@ func globToRegexComponent(pat string, escaping bool) string {
 			if i+1 < len(pat) && pat[i+1] == '*' {
 				i++
 			}
+
 			b.WriteString(`[^/]*`)
 		case '?':
 			b.WriteString(`[^/]`)
@@ -671,18 +691,22 @@ func globToRegexPath(pat string, escaping bool) string {
 	for i := 0; i < len(pat); i++ {
 		if next, ok := appendEscapedLiteralRegex(pat, i, escaping, &b); ok {
 			i = next
+
 			continue
 		}
 
 		// Handle "**/" so it can match zero or more directories.
 		if pat[i] == '*' && i+2 < len(pat) && pat[i+1] == '*' && pat[i+2] == '/' {
 			b.WriteString(`(?:.*/)?`)
+
 			i += 2
+
 			continue
 		}
 
 		if next, ok := appendCharClassRegex(pat, i, &b); ok {
 			i = next
+
 			continue
 		}
 
@@ -691,12 +715,17 @@ func globToRegexPath(pat string, escaping bool) string {
 		case '*':
 			if i+1 < len(pat) && pat[i+1] == '*' {
 				b.WriteString(`.*`)
+
 				i++
+
 				continue
 			}
+
 			b.WriteString(`[^/]*`)
+
 		case '?':
 			b.WriteString(`[^/]`)
+
 		default:
 			b.WriteString(regexEscapeByte(c))
 		}
@@ -716,11 +745,13 @@ func appendEscapedLiteralRegex(pat string, start int, escaping bool, b *strings.
 
 	if start+1 < len(pat) {
 		b.WriteString(regexEscapeByte(pat[start+1]))
+
 		return start + 1, true
 	}
 
 	// Trailing lone backslash: no character to escape, so it is itself literal.
 	b.WriteString(regexEscapeByte('\\'))
+
 	return start, true
 }
 
@@ -741,22 +772,26 @@ func appendCharClassRegex(pat string, start int, b *strings.Builder) (int, bool)
 	if idx < end && pat[idx] == '!' {
 		// gitignore-style class negation "[!x]" maps to regex "[^x]".
 		b.WriteByte('^')
+
 		idx++
 	} else if idx < end && pat[idx] == '^' {
 		// Literal leading '^' must be escaped in regex char class.
 		b.WriteString(`\^`)
+
 		idx++
 	}
 
 	if idx < end && pat[idx] == ']' {
 		// Leading ']' is treated as literal in both glob and regex classes.
 		b.WriteByte(']')
+
 		idx++
 	}
 
 	for ; idx < end; idx++ {
 		if pat[idx] == '\\' {
 			b.WriteString(`\\`)
+
 			continue
 		}
 
@@ -764,6 +799,7 @@ func appendCharClassRegex(pat string, start int, b *strings.Builder) (int, bool)
 	}
 
 	b.WriteByte(']')
+
 	return end, true
 }
 
@@ -821,6 +857,7 @@ func matchDirOnlyComponent(re *regexp.Regexp, candidate string, isDir bool) bool
 	}
 
 	start := 0
+
 	for i := 0; i <= len(candidate); i++ {
 		if i != len(candidate) && candidate[i] != '/' {
 			continue

@@ -18,9 +18,11 @@ func TestProviderRecursiveOverrides(t *testing.T) {
 
 	root := t.TempDir()
 	writeRulesFile(t, filepath.Join(root, ".pboignore"), "*.tmp\n")
+
 	if err := os.MkdirAll(filepath.Join(root, "textures"), 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
+
 	writeRulesFile(t, filepath.Join(root, "textures", ".pboignore"), "!*.tmp\n")
 
 	p, err := NewProvider(root, ProviderOptions{

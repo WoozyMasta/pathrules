@@ -15,6 +15,7 @@ func LoadRulesFile(path string, opts ParseOptions) ([]Rule, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open rules file: %w", err)
 	}
+
 	defer func() { _ = f.Close() }()
 
 	rules, err := ParseRules(f, opts)

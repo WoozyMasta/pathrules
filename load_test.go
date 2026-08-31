@@ -14,6 +14,7 @@ func TestLoadRulesFile(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), ".rules")
+
 	err := os.WriteFile(path, []byte("*.tmp\n!keep.tmp\n"), 0o600)
 	if err != nil {
 		t.Fatalf("WriteFile: %v", err)

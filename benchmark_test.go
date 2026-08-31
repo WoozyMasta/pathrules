@@ -28,6 +28,7 @@ func BenchmarkParseRules(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		rules, err := ParseRulesString(src, ParseOptions{})
 		if err != nil {
@@ -51,6 +52,7 @@ func BenchmarkParseRulesCustomPrefixes(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		rules, err := ParseRulesString(src, opts)
 		if err != nil {
@@ -75,6 +77,7 @@ func BenchmarkNewMatcher(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		m, err := NewMatcher(rules, opts)
 		if err != nil {
@@ -104,6 +107,7 @@ func BenchmarkMatcherDecide(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		benchDecisionSink = m.Decide(paths[i%len(paths)], false)
 	}
@@ -122,6 +126,7 @@ func BenchmarkNewMatcherBraceExpansion(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		m, err := NewMatcher(rules, opts)
 		if err != nil {
@@ -152,6 +157,7 @@ func BenchmarkMatcherDecideBraceExpansion(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		benchDecisionSink = m.Decide(paths[i%len(paths)], false)
 	}
@@ -174,6 +180,7 @@ func BenchmarkNewMatcherRuleStyles(b *testing.B) {
 		b.Run(v.name, func(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
+
 			for i := 0; i < b.N; i++ {
 				m, err := NewMatcher(v.rules, MatcherOptions{
 					DefaultAction: ActionInclude,
@@ -213,6 +220,7 @@ func BenchmarkMatcherDecideByPosition(b *testing.B) {
 			b.Run(fmt.Sprintf("rules_%d/%s", ruleCount, sc.name), func(b *testing.B) {
 				b.ReportAllocs()
 				b.ResetTimer()
+
 				for i := 0; i < b.N; i++ {
 					benchDecisionSink = m.Decide(sc.path, false)
 				}
@@ -244,6 +252,7 @@ func BenchmarkProviderDecideCached(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		res, err := p.Decide(paths[i%len(paths)], false)
 		if err != nil {
@@ -257,10 +266,12 @@ func BenchmarkProviderDecideCached(b *testing.B) {
 func BenchmarkProviderDecideCold(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
+
 	paths := benchmarkPaths(benchPathCount)
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		p, err := NewProvider(root, ProviderOptions{
 			RulesFileName: ".pboignore",
@@ -299,6 +310,7 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		results, err := p.DecideInDir("assets/group_007", entries)
 		if err != nil {
@@ -306,6 +318,7 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 		}
 
 		included := 0
+
 		for j := range results {
 			if results[j].Included {
 				included++
@@ -332,14 +345,17 @@ func BenchmarkProviderDecideInDirLoop(b *testing.B) {
 
 	entries := benchmarkDirEntriesList(benchDirEntries)
 	paths := make([]string, len(entries))
+
 	for i := range entries {
 		paths[i] = "assets/group_007/" + entries[i].Name
 	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
 		included := 0
+
 		for j := range paths {
 			res, err := p.Decide(paths[j], entries[j].IsDir)
 			if err != nil {
@@ -385,6 +401,7 @@ func BenchmarkProviderDecideDeepChain(b *testing.B) {
 			b.Run("Decide", func(b *testing.B) {
 				b.ReportAllocs()
 				b.ResetTimer()
+
 				for i := 0; i < b.N; i++ {
 					res, err := p.Decide(leafRel, false)
 					if err != nil {
@@ -400,6 +417,7 @@ func BenchmarkProviderDecideDeepChain(b *testing.B) {
 
 				b.ReportAllocs()
 				b.ResetTimer()
+
 				for i := 0; i < b.N; i++ {
 					results, err := p.DecideInDir(leafRelDir, entries)
 					if err != nil {
@@ -426,7 +444,8 @@ func buildDeepChainTree(b *testing.B, root string, depth int) (relDir string, le
 
 	dir := root
 	names := make([]string, 0, depth)
-	for i := 0; i < depth; i++ {
+
+	for i := range depth {
 		name := fmt.Sprintf("lvl%03d", i)
 		names = append(names, name)
 		dir = filepath.Join(dir, name)
@@ -436,6 +455,7 @@ func buildDeepChainTree(b *testing.B, root string, depth int) (relDir string, le
 		}
 
 		var rules string
+
 		if i%2 == 0 {
 			rules = fmt.Sprintf("*.tmp_%03d\n", i)
 		} else {
@@ -461,6 +481,7 @@ func BenchmarkNewProviderBaseRules(b *testing.B) {
 	b.Run("empty", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
+
 		for i := 0; i < b.N; i++ {
 			p, err := NewProvider(root, ProviderOptions{
 				RulesFileName: ".pboignore",
@@ -471,6 +492,7 @@ func BenchmarkNewProviderBaseRules(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
+
 			if p == nil {
 				b.Fatal("nil provider")
 			}
@@ -485,6 +507,7 @@ func BenchmarkNewProviderBaseRules(b *testing.B) {
 
 		b.ReportAllocs()
 		b.ResetTimer()
+
 		for i := 0; i < b.N; i++ {
 			p, err := NewProvider(root, ProviderOptions{
 				RulesFileName: ".pboignore",
@@ -496,6 +519,7 @@ func BenchmarkNewProviderBaseRules(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
+
 			if p == nil {
 				b.Fatal("nil provider")
 			}
@@ -573,13 +597,14 @@ func buildPositionalDecideRules(ruleCount int) []Rule {
 
 func buildBenchmarkRulesSource(ruleCount int) string {
 	var sb strings.Builder
+
 	sb.Grow(ruleCount * 18)
 
 	sb.WriteString("# bench rules\n")
 	sb.WriteString("*.tmp\n")
 	sb.WriteString("!keep.tmp\n")
 
-	for i := 0; i < ruleCount; i++ {
+	for i := range ruleCount {
 		switch i % 6 {
 		case 0:
 			_, _ = fmt.Fprintf(&sb, "assets/group_%03d/**\n", i%37)
@@ -601,7 +626,7 @@ func buildBenchmarkRulesSource(ruleCount int) string {
 
 func benchmarkPaths(pathCount int) []string {
 	paths := make([]string, 0, pathCount)
-	for i := 0; i < pathCount; i++ {
+	for i := range pathCount {
 		switch i % 7 {
 		case 0:
 			paths = append(paths, fmt.Sprintf("assets/group_%03d/tex_%05d.paa", i%37, i))
@@ -625,7 +650,7 @@ func benchmarkPaths(pathCount int) []string {
 
 func benchmarkDirEntriesList(entryCount int) []DirEntry {
 	entries := make([]DirEntry, 0, entryCount)
-	for i := 0; i < entryCount; i++ {
+	for i := range entryCount {
 		name := fmt.Sprintf("tex_%05d.paa", i)
 		if i%11 == 0 {
 			name = fmt.Sprintf("keep_%05d.paa", i)
@@ -646,9 +671,11 @@ func prepareProviderBenchTree(b *testing.B, root string) {
 	if err := os.MkdirAll(filepath.Join(root, "assets"), 0o755); err != nil {
 		b.Fatal(err)
 	}
+
 	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o755); err != nil {
 		b.Fatal(err)
 	}
+
 	if err := os.MkdirAll(filepath.Join(root, "docs", "section_000"), 0o755); err != nil {
 		b.Fatal(err)
 	}
@@ -664,7 +691,11 @@ func prepareProviderBenchTree(b *testing.B, root string) {
 	}
 
 	docsRules := "!\n# keep markdown docs\n!**/*.md\n"
-	if err := os.WriteFile(filepath.Join(root, "docs", "section_000", ".pboignore"), []byte(docsRules), 0o600); err != nil {
+	if err := os.WriteFile(
+		filepath.Join(root, "docs", "section_000", ".pboignore"),
+		[]byte(docsRules),
+		0o600,
+	); err != nil {
 		b.Fatal(err)
 	}
 }

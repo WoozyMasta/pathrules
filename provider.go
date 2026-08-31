@@ -102,11 +102,13 @@ func NewProvider(rootDir string, opts ProviderOptions) (*Provider, error) {
 	opts.MatcherOptions.applyDefaults()
 
 	opts.ParseOptions.applyDefaults()
+
 	if err := opts.ParseOptions.validate(); err != nil {
 		return nil, err
 	}
 
 	var baseMatcher *Matcher
+
 	if len(opts.BaseRules) > 0 {
 		baseMatcher, err = NewMatcher(opts.BaseRules, opts.MatcherOptions)
 		if err != nil {
@@ -290,10 +292,12 @@ func (p *Provider) ExcludedInDir(relDir string, entries []DirEntry) ([]bool, err
 // loadDirMatcher returns cached or newly loaded matcher for one relative directory.
 func (p *Provider) loadDirMatcher(relDir string) (*Matcher, error) {
 	p.mu.Lock()
+
 	cached, ok := p.cache[relDir]
 	if ok {
 		loading := cached.loading
 		p.mu.Unlock()
+
 		if loading {
 			cached.wg.Wait()
 		}
@@ -305,12 +309,14 @@ func (p *Provider) loadDirMatcher(relDir string) (*Matcher, error) {
 		loading: true,
 	}
 	cached.wg.Add(1)
+
 	p.cache[relDir] = cached
 	p.mu.Unlock()
 
 	matcher, loadErr := p.loadAndCompileDirMatcher(relDir)
 
 	p.mu.Lock()
+
 	cached.matcher = matcher
 	cached.err = loadErr
 	cached.loading = false
@@ -325,6 +331,7 @@ func (p *Provider) loadAndCompileDirMatcher(relDir string) (*Matcher, error) {
 	if !p.enableSymlinkEscapeCheck {
 		fullDir := filepath.Join(p.root, filepath.FromSlash(relDir))
 		rulesPath := filepath.Join(fullDir, p.rulesFileName)
+
 		content, err := os.ReadFile(rulesPath)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -423,6 +430,7 @@ func (p *Provider) prepareProviderDirMatchers(relDir string) ([]providerDirMatch
 		}
 
 		rel := relDir[:i]
+
 		matcher, err := p.loadDirMatcher(rel)
 		if err != nil {
 			return nil, err
@@ -488,6 +496,7 @@ func (p *Provider) applyDirMatcherDecision(rel string, normalized string, isDir 
 	res.Included = decision.Included
 	res.Matched = true
 	res.RuleIndex = decision.RuleIndex
+
 	return nil
 }
 
@@ -647,6 +656,7 @@ func cleanRelPath(raw string) (string, error) {
 
 	path = strings.TrimPrefix(path, "./")
 	path = strings.TrimPrefix(path, "/")
+
 	if path == "" {
 		return "", ErrPathOutsideRoot
 	}

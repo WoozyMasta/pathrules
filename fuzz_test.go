@@ -52,6 +52,7 @@ func FuzzParseRules(f *testing.F) {
 		"assets/group/**\n!assets/group/keep_*.paa\n",
 	}
 	seeds = append(seeds, fuzzGarbageSeeds...)
+
 	for _, s := range seeds {
 		f.Add([]byte(s))
 	}
@@ -89,6 +90,7 @@ func FuzzNewMatcher(f *testing.F) {
 		"!docs/section/**/*.md\n",
 	}
 	seeds = append(seeds, fuzzGarbageSeeds...)
+
 	for _, s := range seeds {
 		f.Add(s)
 	}
@@ -126,6 +128,7 @@ func FuzzMatcherDecide(f *testing.F) {
 	f.Add("/config/*.cpp\n", "config/server.cpp", false)
 	f.Add("", "any/path.txt", true)
 	f.Add("file[0-2].txt\n", `src\MAIN.CPP`, false)
+
 	for _, s := range fuzzGarbageSeeds {
 		f.Add(s, fuzzGarbagePath, false)
 	}
@@ -220,6 +223,7 @@ func FuzzProviderDecide(f *testing.F) {
 	f.Add("", "", "../escape.txt")
 	f.Add("", "", "/etc/passwd")
 	f.Add("", "", "")
+
 	for _, s := range fuzzGarbageSeeds {
 		f.Add(s, s, fuzzGarbagePath)
 	}
@@ -240,6 +244,7 @@ func FuzzProviderDecide(f *testing.F) {
 		if err := os.MkdirAll(subDir, 0o755); err != nil {
 			t.Fatalf("MkdirAll: %v", err)
 		}
+
 		if err := os.WriteFile(filepath.Join(subDir, defaultRulesFileName), []byte(subRules), 0o600); err != nil {
 			t.Fatalf("WriteFile sub rules: %v", err)
 		}

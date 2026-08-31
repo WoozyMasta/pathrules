@@ -18,6 +18,7 @@ func normalizePath(raw string) string {
 
 	raw = strings.TrimPrefix(raw, "./")
 	raw = strings.TrimPrefix(raw, "/")
+
 	if raw == "" {
 		return ""
 	}
@@ -29,6 +30,7 @@ func normalizePath(raw string) string {
 
 	raw = path.Clean("/" + raw)
 	raw = strings.TrimPrefix(raw, "/")
+
 	if raw == "." {
 		return ""
 	}

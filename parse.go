@@ -79,6 +79,7 @@ func (opts ParseOptions) validate() error {
 // See ParseOptions for reconfiguring prefixes and actions.
 func ParseRules(r io.Reader, opts ParseOptions) ([]Rule, error) {
 	opts.applyDefaults()
+
 	if err := opts.validate(); err != nil {
 		return nil, err
 	}
@@ -146,6 +147,7 @@ func trimTrailingSpaces(s string) string {
 	for len(s) > 0 && (s[len(s)-1] == ' ' || s[len(s)-1] == '\t') {
 		if len(s) >= 2 && s[len(s)-2] == '\\' {
 			s = s[:len(s)-2] + s[len(s)-1:]
+
 			break
 		}
 

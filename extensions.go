@@ -22,6 +22,7 @@ func ParseExtensions(exts []string) []Rule {
 		ext = strings.TrimPrefix(ext, "*.")
 		ext = strings.TrimLeft(ext, ".")
 		ext = asciiLower(ext)
+
 		if ext == "" {
 			continue
 		}

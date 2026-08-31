@@ -90,6 +90,7 @@ func findBraceGroups(pattern string, escaping bool) ([]braceGroup, error) {
 func parseBraceGroup(pattern string, start int, escaping bool) (braceGroup, int, error) {
 	j := start + 1
 	altStart := j
+
 	var alts []string
 
 	for j < len(pattern) {
@@ -107,6 +108,7 @@ func parseBraceGroup(pattern string, start int, escaping bool) (braceGroup, int,
 			altStart = j
 		case pattern[j] == '}':
 			alts = append(alts, pattern[altStart:j])
+
 			return validateBraceGroup(pattern, start, j, alts)
 		default:
 			j++
@@ -125,9 +127,11 @@ func validateBraceGroup(pattern string, start, end int, alts []string) (braceGro
 	}
 
 	allEmpty := true
+
 	for _, a := range alts {
 		if a != "" {
 			allEmpty = false
+
 			break
 		}
 	}
@@ -180,9 +184,12 @@ func cartesianExpand(pattern string, groups []braceGroup) []string {
 		for gi, g := range groups {
 			b.WriteString(pattern[prev:g.start])
 			b.WriteString(g.alts[indices[gi]])
+
 			prev = g.end + 1
 		}
+
 		b.WriteString(pattern[prev:])
+
 		results[n] = b.String()
 
 		// Advance the mixed-radix counter, rightmost group first.
@@ -191,6 +198,7 @@ func cartesianExpand(pattern string, groups []braceGroup) []string {
 			if indices[gi] < len(groups[gi].alts) {
 				break
 			}
+
 			indices[gi] = 0
 		}
 	}
