@@ -10,6 +10,7 @@ import (
 	"testing"
 )
 
+// TestLoadRulesFile verifies rules are loaded from one file.
 func TestLoadRulesFile(t *testing.T) {
 	t.Parallel()
 
@@ -34,6 +35,7 @@ func TestLoadRulesFile(t *testing.T) {
 	}
 }
 
+// TestLoadRulesFiles verifies rules are loaded and merged from multiple files.
 func TestLoadRulesFiles(t *testing.T) {
 	t.Parallel()
 

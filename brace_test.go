@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 WoozyMasta
 // Source: https://github.com/woozymasta/pathrules
+
 package pathrules
 
 import (
@@ -10,6 +11,7 @@ import (
 	"testing"
 )
 
+// TestExpandBracesNoBraces verifies patterns without braces remain unchanged.
 func TestExpandBracesNoBraces(t *testing.T) {
 	t.Parallel()
 
@@ -25,6 +27,7 @@ func TestExpandBracesNoBraces(t *testing.T) {
 	}
 }
 
+// TestExpandBracesSingleGroup verifies alternatives from one brace group.
 func TestExpandBracesSingleGroup(t *testing.T) {
 	t.Parallel()
 
@@ -39,6 +42,7 @@ func TestExpandBracesSingleGroup(t *testing.T) {
 	}
 }
 
+// TestExpandBracesEmptyAlternative verifies empty alternatives are expanded.
 func TestExpandBracesEmptyAlternative(t *testing.T) {
 	t.Parallel()
 
@@ -53,6 +57,7 @@ func TestExpandBracesEmptyAlternative(t *testing.T) {
 	}
 }
 
+// TestExpandBracesCartesianProduct verifies nested groups produce a Cartesian product.
 func TestExpandBracesCartesianProduct(t *testing.T) {
 	t.Parallel()
 
@@ -68,6 +73,7 @@ func TestExpandBracesCartesianProduct(t *testing.T) {
 	}
 }
 
+// TestExpandBracesSlashInsideGroup verifies alternatives may contain path separators.
 func TestExpandBracesSlashInsideGroup(t *testing.T) {
 	t.Parallel()
 
@@ -82,6 +88,7 @@ func TestExpandBracesSlashInsideGroup(t *testing.T) {
 	}
 }
 
+// TestExpandBracesNestedRejected verifies nested brace groups are rejected.
 func TestExpandBracesNestedRejected(t *testing.T) {
 	t.Parallel()
 
@@ -91,6 +98,7 @@ func TestExpandBracesNestedRejected(t *testing.T) {
 	}
 }
 
+// TestExpandBracesLimitExceeded verifies expansion stops at the configured limit.
 func TestExpandBracesLimitExceeded(t *testing.T) {
 	t.Parallel()
 
@@ -125,6 +133,7 @@ func TestExpandBracesNoCommaRejected(t *testing.T) {
 	}
 }
 
+// TestExpandBracesAllEmptyAlternativesRejected verifies all-empty groups are rejected.
 func TestExpandBracesAllEmptyAlternativesRejected(t *testing.T) {
 	t.Parallel()
 
@@ -138,6 +147,7 @@ func TestExpandBracesAllEmptyAlternativesRejected(t *testing.T) {
 	}
 }
 
+// TestExpandBracesUnterminatedRejected verifies unterminated groups are rejected.
 func TestExpandBracesUnterminatedRejected(t *testing.T) {
 	t.Parallel()
 
@@ -168,6 +178,7 @@ func TestExpandBracesCharClassNotMisparsed(t *testing.T) {
 	}
 }
 
+// TestExpandBracesEscapedBraceStaysLiteral verifies escaped braces stay literal.
 func TestExpandBracesEscapedBraceStaysLiteral(t *testing.T) {
 	t.Parallel()
 
@@ -185,6 +196,7 @@ func TestExpandBracesEscapedBraceStaysLiteral(t *testing.T) {
 	}
 }
 
+// TestExpandBracesEscapedCommaDoesNotSeparate verifies escaped commas do not split alternatives.
 func TestExpandBracesEscapedCommaDoesNotSeparate(t *testing.T) {
 	t.Parallel()
 
@@ -195,6 +207,7 @@ func TestExpandBracesEscapedCommaDoesNotSeparate(t *testing.T) {
 	}
 }
 
+// TestExpandBracesEscapedCommaWithRealGroup verifies escaped commas coexist with expansion.
 func TestExpandBracesEscapedCommaWithRealGroup(t *testing.T) {
 	t.Parallel()
 

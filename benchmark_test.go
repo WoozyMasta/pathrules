@@ -13,16 +13,22 @@ import (
 )
 
 const (
-	benchRuleCount  = 96
-	benchPathCount  = 512
+	// benchRuleCount is the number of rules used by matcher benchmarks.
+	benchRuleCount = 96
+	// benchPathCount is the number of paths used by matcher benchmarks.
+	benchPathCount = 512
+	// benchDirEntries is the number of entries used by provider benchmarks.
 	benchDirEntries = 256
 )
 
 var (
+	// benchDecisionSink stores benchmark decisions to prevent dead-code elimination.
 	benchDecisionSink MatchResult
-	benchCountSink    int
+	// benchCountSink stores benchmark counts to prevent dead-code elimination.
+	benchCountSink int
 )
 
+// BenchmarkParseRules measures parsing generated rule sources.
 func BenchmarkParseRules(b *testing.B) {
 	src := buildBenchmarkRulesSource(benchRuleCount)
 
@@ -41,6 +47,7 @@ func BenchmarkParseRules(b *testing.B) {
 	}
 }
 
+// BenchmarkParseRulesCustomPrefixes measures parsing with non-default prefixes.
 func BenchmarkParseRulesCustomPrefixes(b *testing.B) {
 	src := buildBenchmarkRulesSource(benchRuleCount)
 	src = strings.ReplaceAll(src, "#", ";;")
@@ -65,6 +72,7 @@ func BenchmarkParseRulesCustomPrefixes(b *testing.B) {
 	}
 }
 
+// BenchmarkNewMatcher measures matcher construction for generated rules.
 func BenchmarkNewMatcher(b *testing.B) {
 	rules, err := ParseRulesString(buildBenchmarkRulesSource(benchRuleCount), ParseOptions{})
 	if err != nil {
@@ -90,6 +98,7 @@ func BenchmarkNewMatcher(b *testing.B) {
 	}
 }
 
+// BenchmarkMatcherDecide measures decisions across generated paths.
 func BenchmarkMatcherDecide(b *testing.B) {
 	rules, err := ParseRulesString(buildBenchmarkRulesSource(benchRuleCount), ParseOptions{})
 	if err != nil {
@@ -163,6 +172,7 @@ func BenchmarkMatcherDecideBraceExpansion(b *testing.B) {
 	}
 }
 
+// BenchmarkNewMatcherRuleStyles compares matcher construction across rule styles.
 func BenchmarkNewMatcherRuleStyles(b *testing.B) {
 	const styleRuleCount = 100
 
@@ -197,6 +207,7 @@ func BenchmarkNewMatcherRuleStyles(b *testing.B) {
 	}
 }
 
+// BenchmarkMatcherDecideByPosition measures matches at different rule positions.
 func BenchmarkMatcherDecideByPosition(b *testing.B) {
 	scenarios := []struct {
 		name string
@@ -229,6 +240,7 @@ func BenchmarkMatcherDecideByPosition(b *testing.B) {
 	}
 }
 
+// BenchmarkProviderDecideCached measures decisions with cached directory matchers.
 func BenchmarkProviderDecideCached(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
@@ -263,6 +275,7 @@ func BenchmarkProviderDecideCached(b *testing.B) {
 	}
 }
 
+// BenchmarkProviderDecideCold measures decisions with a newly created provider.
 func BenchmarkProviderDecideCold(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
@@ -292,6 +305,7 @@ func BenchmarkProviderDecideCold(b *testing.B) {
 	}
 }
 
+// BenchmarkProviderDecideInDirBatch measures batched decisions for directory entries.
 func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
@@ -325,10 +339,13 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 			}
 		}
 
+		// benchCountSink stores benchmark counts to prevent dead-code elimination.
+
 		benchCountSink = included
 	}
 }
 
+// BenchmarkProviderDecideInDirLoop measures per-entry decisions for a directory.
 func BenchmarkProviderDecideInDirLoop(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
@@ -474,6 +491,7 @@ func buildDeepChainTree(b *testing.B, root string, depth int) (relDir string, le
 	return strings.Join(names, "/"), leaf
 }
 
+// BenchmarkNewProviderBaseRules measures provider construction with base rules.
 func BenchmarkNewProviderBaseRules(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
@@ -527,6 +545,7 @@ func BenchmarkNewProviderBaseRules(b *testing.B) {
 	})
 }
 
+// buildExactRules creates exact-match rules for benchmarks.
 func buildExactRules(ruleCount int) []Rule {
 	rules := make([]Rule, ruleCount)
 	for i := range rules {
@@ -536,6 +555,7 @@ func buildExactRules(ruleCount int) []Rule {
 	return rules
 }
 
+// buildGlobRules creates glob rules for benchmarks.
 func buildGlobRules(ruleCount int) []Rule {
 	rules := make([]Rule, ruleCount)
 	for i := range rules {
@@ -545,6 +565,7 @@ func buildGlobRules(ruleCount int) []Rule {
 	return rules
 }
 
+// buildRegexpHeavyRules creates regexp-heavy rules for benchmarks.
 func buildRegexpHeavyRules(ruleCount int) []Rule {
 	rules := make([]Rule, ruleCount)
 	for i := range rules {
@@ -569,6 +590,7 @@ func buildBraceRules(ruleCount int) []Rule {
 	return rules
 }
 
+// buildExtensionNames creates extension-based paths for benchmarks.
 func buildExtensionNames(count int) []string {
 	exts := make([]string, count)
 	for i := range exts {
@@ -595,6 +617,7 @@ func buildPositionalDecideRules(ruleCount int) []Rule {
 	return rules
 }
 
+// buildBenchmarkRulesSource creates textual rule input for benchmarks.
 func buildBenchmarkRulesSource(ruleCount int) string {
 	var sb strings.Builder
 
@@ -624,6 +647,7 @@ func buildBenchmarkRulesSource(ruleCount int) string {
 	return sb.String()
 }
 
+// benchmarkPaths creates representative paths for matcher benchmarks.
 func benchmarkPaths(pathCount int) []string {
 	paths := make([]string, 0, pathCount)
 	for i := range pathCount {
@@ -648,6 +672,7 @@ func benchmarkPaths(pathCount int) []string {
 	return paths
 }
 
+// benchmarkDirEntriesList creates representative directory entries for benchmarks.
 func benchmarkDirEntriesList(entryCount int) []DirEntry {
 	entries := make([]DirEntry, 0, entryCount)
 	for i := range entryCount {
@@ -665,6 +690,7 @@ func benchmarkDirEntriesList(entryCount int) []DirEntry {
 	return entries
 }
 
+// prepareProviderBenchTree creates the directory rules used by provider benchmarks.
 func prepareProviderBenchTree(b *testing.B, root string) {
 	b.Helper()
 

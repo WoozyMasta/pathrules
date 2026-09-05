@@ -13,6 +13,7 @@ import (
 	"testing"
 )
 
+// TestProviderRecursiveOverrides verifies deeper rules override parent directory rules.
 func TestProviderRecursiveOverrides(t *testing.T) {
 	t.Parallel()
 
@@ -44,6 +45,7 @@ func TestProviderRecursiveOverrides(t *testing.T) {
 	}
 }
 
+// TestProviderParseOptionsPropagation verifies parse options apply to rules at every level.
 func TestProviderParseOptionsPropagation(t *testing.T) {
 	t.Parallel()
 
@@ -91,6 +93,7 @@ func TestProviderParseOptionsPropagation(t *testing.T) {
 	}
 }
 
+// TestProviderMixesBaseAndFileRules verifies base and file rules are evaluated together.
 func TestProviderMixesBaseAndFileRules(t *testing.T) {
 	t.Parallel()
 
@@ -127,6 +130,7 @@ func TestProviderMixesBaseAndFileRules(t *testing.T) {
 	}
 }
 
+// TestProviderDeepChainCumulativeMerge verifies rules accumulate along a deep directory chain.
 func TestProviderDeepChainCumulativeMerge(t *testing.T) {
 	t.Parallel()
 
@@ -160,6 +164,7 @@ func TestProviderDeepChainCumulativeMerge(t *testing.T) {
 	}
 }
 
+// TestProviderDeepestOverlappingRuleWins verifies the deepest matching rule determines the result.
 func TestProviderDeepestOverlappingRuleWins(t *testing.T) {
 	t.Parallel()
 
@@ -186,6 +191,8 @@ func TestProviderDeepestOverlappingRuleWins(t *testing.T) {
 	}
 }
 
+// TestProviderBaseRulesPersistThroughMultipleDirectoryLevels
+// verifies base rules remain active at every depth.
 func TestProviderBaseRulesPersistThroughMultipleDirectoryLevels(t *testing.T) {
 	t.Parallel()
 
@@ -219,6 +226,7 @@ func TestProviderBaseRulesPersistThroughMultipleDirectoryLevels(t *testing.T) {
 	}
 }
 
+// TestProviderWithoutBaseRules verifies provider decisions work without base rules.
 func TestProviderWithoutBaseRules(t *testing.T) {
 	t.Parallel()
 
@@ -253,6 +261,7 @@ func TestProviderWithoutBaseRules(t *testing.T) {
 	}
 }
 
+// TestProviderRejectsTraversalPaths verifies paths escaping the root are rejected.
 func TestProviderRejectsTraversalPaths(t *testing.T) {
 	t.Parallel()
 
@@ -298,6 +307,7 @@ func TestProviderRejectsWindowsAbsolutePath(t *testing.T) {
 	}
 }
 
+// TestProviderCachesDirectoryMatchers verifies loaded directory matchers are reused.
 func TestProviderCachesDirectoryMatchers(t *testing.T) {
 	t.Parallel()
 
@@ -329,6 +339,7 @@ func TestProviderCachesDirectoryMatchers(t *testing.T) {
 	}
 }
 
+// TestProviderDecideInDir verifies batch decisions use rules from the directory hierarchy.
 func TestProviderDecideInDir(t *testing.T) {
 	t.Parallel()
 
@@ -367,6 +378,7 @@ func TestProviderDecideInDir(t *testing.T) {
 	}
 }
 
+// TestProviderDecideInDirRejectsInvalidEntry verifies invalid entry names return an error.
 func TestProviderDecideInDirRejectsInvalidEntry(t *testing.T) {
 	t.Parallel()
 
@@ -384,6 +396,7 @@ func TestProviderDecideInDirRejectsInvalidEntry(t *testing.T) {
 	}
 }
 
+// TestProviderRejectsInvalidRulesFileName verifies unsafe rules file names are rejected.
 func TestProviderRejectsInvalidRulesFileName(t *testing.T) {
 	t.Parallel()
 
@@ -395,6 +408,7 @@ func TestProviderRejectsInvalidRulesFileName(t *testing.T) {
 	}
 }
 
+// TestProviderAllowsRulesSymlinkEscapeByDefault verifies symlink escapes are allowed by default.
 func TestProviderAllowsRulesSymlinkEscapeByDefault(t *testing.T) {
 	t.Parallel()
 
@@ -428,6 +442,7 @@ func TestProviderAllowsRulesSymlinkEscapeByDefault(t *testing.T) {
 	}
 }
 
+// TestProviderRejectsRulesSymlinkEscapeWhenEnabled verifies configured symlink escape checks.
 func TestProviderRejectsRulesSymlinkEscapeWhenEnabled(t *testing.T) {
 	t.Parallel()
 
@@ -458,6 +473,7 @@ func TestProviderRejectsRulesSymlinkEscapeWhenEnabled(t *testing.T) {
 	}
 }
 
+// writeRulesFile creates a rules file for provider tests.
 func writeRulesFile(t *testing.T, path string, content string) {
 	t.Helper()
 

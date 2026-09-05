@@ -6,6 +6,7 @@ package pathrules
 
 import "testing"
 
+// TestMergeRules verifies later rules override earlier matching decisions.
 func TestMergeRules(t *testing.T) {
 	t.Parallel()
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 )
 
+// TestParseRules verifies rule text is parsed into ordered rules.
 func TestParseRules(t *testing.T) {
 	t.Parallel()
 
@@ -56,6 +57,7 @@ func TestParseRules(t *testing.T) {
 	}
 }
 
+// TestParseRulesRejectsOverlongLine verifies oversized lines return an error.
 func TestParseRulesRejectsOverlongLine(t *testing.T) {
 	t.Parallel()
 
@@ -70,6 +72,7 @@ func TestParseRulesRejectsOverlongLine(t *testing.T) {
 	}
 }
 
+// TestParseRulesInvertedActions verifies configured actions for plain and negated rules.
 func TestParseRulesInvertedActions(t *testing.T) {
 	t.Parallel()
 
@@ -99,6 +102,7 @@ func TestParseRulesInvertedActions(t *testing.T) {
 	}
 }
 
+// TestParseRulesDisableNegation verifies negation markers are treated as literals when disabled.
 func TestParseRulesDisableNegation(t *testing.T) {
 	t.Parallel()
 
@@ -125,6 +129,7 @@ func TestParseRulesDisableNegation(t *testing.T) {
 	}
 }
 
+// TestParseRulesCustomPrefixes verifies custom comment and negation prefixes.
 func TestParseRulesCustomPrefixes(t *testing.T) {
 	t.Parallel()
 
@@ -153,6 +158,7 @@ func TestParseRulesCustomPrefixes(t *testing.T) {
 	}
 }
 
+// TestParseRulesConflictingPrefixesRejected verifies conflicting prefixes are rejected.
 func TestParseRulesConflictingPrefixesRejected(t *testing.T) {
 	t.Parallel()
 
@@ -180,6 +186,7 @@ func TestParseRulesConflictingPrefixesRejected(t *testing.T) {
 	}
 }
 
+// TestParseRulesKeepTrailingSpaces verifies trailing spaces remain part of patterns.
 func TestParseRulesKeepTrailingSpaces(t *testing.T) {
 	t.Parallel()
 
@@ -193,6 +200,7 @@ func TestParseRulesKeepTrailingSpaces(t *testing.T) {
 	}
 }
 
+// TestParseRulesPlainEqualsNegatedActionAllowed verifies plain rules may use the negated action.
 func TestParseRulesPlainEqualsNegatedActionAllowed(t *testing.T) {
 	t.Parallel()
 

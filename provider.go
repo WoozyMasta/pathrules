@@ -13,6 +13,7 @@ import (
 	"sync"
 )
 
+// defaultRulesFileName is the rules file name used when none is configured.
 const defaultRulesFileName = ".pathrules"
 
 // ProviderOptions configures recursive rules provider behavior.

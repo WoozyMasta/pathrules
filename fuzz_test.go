@@ -13,9 +13,12 @@ import (
 )
 
 const (
+	// fuzzMaxRuleTextLen limits rule text size in fuzz tests.
 	fuzzMaxRuleTextLen = 32 * 1024
-	fuzzMaxPathLen     = 8 * 1024
-	fuzzMaxRuleCount   = 2000
+	// fuzzMaxPathLen limits path size in fuzz tests.
+	fuzzMaxPathLen = 8 * 1024
+	// fuzzMaxRuleCount limits generated rule counts in fuzz tests.
+	fuzzMaxRuleCount = 2000
 )
 
 // fuzzGarbageSeeds are adversarial rule-file contents simulating

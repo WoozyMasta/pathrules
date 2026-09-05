@@ -10,6 +10,7 @@ import (
 	"testing"
 )
 
+// TestMatcherIgnoreMode verifies matching rules exclude paths in ignore mode.
 func TestMatcherIgnoreMode(t *testing.T) {
 	t.Parallel()
 
@@ -47,6 +48,7 @@ build/
 	}
 }
 
+// TestMatcherAllowListMode verifies matching rules include paths in allow-list mode.
 func TestMatcherAllowListMode(t *testing.T) {
 	t.Parallel()
 
@@ -75,6 +77,7 @@ func TestMatcherAllowListMode(t *testing.T) {
 	}
 }
 
+// TestMatcherAnchoredPattern verifies patterns match from the root only.
 func TestMatcherAnchoredPattern(t *testing.T) {
 	t.Parallel()
 
@@ -98,6 +101,7 @@ func TestMatcherAnchoredPattern(t *testing.T) {
 	}
 }
 
+// TestMatcherAnchoredComponentPattern verifies anchored component patterns.
 func TestMatcherAnchoredComponentPattern(t *testing.T) {
 	t.Parallel()
 
@@ -121,6 +125,7 @@ func TestMatcherAnchoredComponentPattern(t *testing.T) {
 	}
 }
 
+// TestMatcherAnchoredDirOnlyComponentPattern verifies anchored directory-only component patterns.
 func TestMatcherAnchoredDirOnlyComponentPattern(t *testing.T) {
 	t.Parallel()
 
@@ -144,6 +149,7 @@ func TestMatcherAnchoredDirOnlyComponentPattern(t *testing.T) {
 	}
 }
 
+// TestMatcherCharClass verifies character class matching.
 func TestMatcherCharClass(t *testing.T) {
 	t.Parallel()
 
@@ -165,6 +171,7 @@ func TestMatcherCharClass(t *testing.T) {
 	}
 }
 
+// TestMatcherCaseInsensitive verifies case-insensitive matching.
 func TestMatcherCaseInsensitive(t *testing.T) {
 	t.Parallel()
 
@@ -183,6 +190,7 @@ func TestMatcherCaseInsensitive(t *testing.T) {
 	}
 }
 
+// TestMatcherDecideNormalizesEdgeCasePaths verifies path normalization before matching.
 func TestMatcherDecideNormalizesEdgeCasePaths(t *testing.T) {
 	t.Parallel()
 
@@ -218,6 +226,7 @@ func TestMatcherDecideNormalizesEdgeCasePaths(t *testing.T) {
 	}
 }
 
+// TestMatcherDecideHandlesInvalidUTF8Path verifies invalid UTF-8 paths are handled safely.
 func TestMatcherDecideHandlesInvalidUTF8Path(t *testing.T) {
 	t.Parallel()
 
@@ -239,6 +248,7 @@ func TestMatcherDecideHandlesInvalidUTF8Path(t *testing.T) {
 	}
 }
 
+// TestMatcherDecideHandlesVeryLongPatternAndPath verifies long inputs are handled.
 func TestMatcherDecideHandlesVeryLongPatternAndPath(t *testing.T) {
 	t.Parallel()
 
@@ -268,6 +278,7 @@ func TestMatcherDecideHandlesVeryLongPatternAndPath(t *testing.T) {
 	}
 }
 
+// TestMatcherDefaultActionFallback verifies unmatched paths use the configured default action.
 func TestMatcherDefaultActionFallback(t *testing.T) {
 	t.Parallel()
 
@@ -282,6 +293,7 @@ func TestMatcherDefaultActionFallback(t *testing.T) {
 	}
 }
 
+// TestMatcherDecideRuleIndexIsLastMatch verifies the result identifies the last matching rule.
 func TestMatcherDecideRuleIndexIsLastMatch(t *testing.T) {
 	t.Parallel()
 
@@ -310,6 +322,7 @@ func TestMatcherDecideRuleIndexIsLastMatch(t *testing.T) {
 	}
 }
 
+// TestMatcherTrailingDoubleStar verifies a trailing double-star matches descendants.
 func TestMatcherTrailingDoubleStar(t *testing.T) {
 	t.Parallel()
 
@@ -335,6 +348,7 @@ func TestMatcherTrailingDoubleStar(t *testing.T) {
 	}
 }
 
+// TestMatcherUnanchoredPathWildcard verifies unanchored wildcards match path components.
 func TestMatcherUnanchoredPathWildcard(t *testing.T) {
 	t.Parallel()
 
@@ -360,6 +374,7 @@ func TestMatcherUnanchoredPathWildcard(t *testing.T) {
 	}
 }
 
+// TestMatcherBraceExpansionDisabledByDefault verifies brace expansion is opt-in.
 func TestMatcherBraceExpansionDisabledByDefault(t *testing.T) {
 	t.Parallel()
 
@@ -382,6 +397,7 @@ func TestMatcherBraceExpansionDisabledByDefault(t *testing.T) {
 	}
 }
 
+// TestMatcherBraceExpansionEnabled verifies enabled brace expansion matches alternatives.
 func TestMatcherBraceExpansionEnabled(t *testing.T) {
 	t.Parallel()
 
@@ -408,6 +424,7 @@ func TestMatcherBraceExpansionEnabled(t *testing.T) {
 	}
 }
 
+// TestMatcherBraceExpansionCaseInsensitive verifies case folding with brace expansion.
 func TestMatcherBraceExpansionCaseInsensitive(t *testing.T) {
 	t.Parallel()
 
@@ -427,6 +444,7 @@ func TestMatcherBraceExpansionCaseInsensitive(t *testing.T) {
 	}
 }
 
+// TestMatcherBraceExpansionAnchoredDirOnly verifies anchored directory patterns after expansion.
 func TestMatcherBraceExpansionAnchoredDirOnly(t *testing.T) {
 	t.Parallel()
 
@@ -457,6 +475,7 @@ func TestMatcherBraceExpansionAnchoredDirOnly(t *testing.T) {
 	}
 }
 
+// TestMatcherBraceExpansionSlashInsideGroup verifies expanded alternatives may contain separators.
 func TestMatcherBraceExpansionSlashInsideGroup(t *testing.T) {
 	t.Parallel()
 
@@ -483,6 +502,7 @@ func TestMatcherBraceExpansionSlashInsideGroup(t *testing.T) {
 	}
 }
 
+// TestMatcherBraceExpansionNestedRejected verifies nested groups fail matcher construction.
 func TestMatcherBraceExpansionNestedRejected(t *testing.T) {
 	t.Parallel()
 
@@ -496,6 +516,7 @@ func TestMatcherBraceExpansionNestedRejected(t *testing.T) {
 	}
 }
 
+// TestMatcherEscapingDisabledByDefault verifies escaping is opt-in.
 func TestMatcherEscapingDisabledByDefault(t *testing.T) {
 	t.Parallel()
 
@@ -520,6 +541,7 @@ func TestMatcherEscapingDisabledByDefault(t *testing.T) {
 	}
 }
 
+// TestMatcherEscapingLiteralWildcard verifies an escaped wildcard is matched literally.
 func TestMatcherEscapingLiteralWildcard(t *testing.T) {
 	t.Parallel()
 
@@ -542,6 +564,7 @@ func TestMatcherEscapingLiteralWildcard(t *testing.T) {
 	}
 }
 
+// TestMatcherEscapingLiteralCharClassBracket verifies an escaped bracket is matched literally.
 func TestMatcherEscapingLiteralCharClassBracket(t *testing.T) {
 	t.Parallel()
 
@@ -564,6 +587,7 @@ func TestMatcherEscapingLiteralCharClassBracket(t *testing.T) {
 	}
 }
 
+// TestMatcherEscapingCaseInsensitive verifies escaping works with case folding.
 func TestMatcherEscapingCaseInsensitive(t *testing.T) {
 	t.Parallel()
 
@@ -583,6 +607,7 @@ func TestMatcherEscapingCaseInsensitive(t *testing.T) {
 	}
 }
 
+// TestMatcherEscapingWithBraceExpansion verifies escaping works with brace expansion.
 func TestMatcherEscapingWithBraceExpansion(t *testing.T) {
 	t.Parallel()
 
@@ -625,6 +650,7 @@ func TestMatcherLiteralBraceRequiresEscapingWhenExpansionEnabled(t *testing.T) {
 	}
 }
 
+// TestMatcherBraceExpansionLimitExceeded verifies excessive expansion is rejected.
 func TestMatcherBraceExpansionLimitExceeded(t *testing.T) {
 	t.Parallel()
 

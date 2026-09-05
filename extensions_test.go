@@ -6,6 +6,7 @@ package pathrules
 
 import "testing"
 
+// TestParseExtensions verifies extension lists are parsed and normalized.
 func TestParseExtensions(t *testing.T) {
 	t.Parallel()
 
@@ -36,6 +37,7 @@ func TestParseExtensions(t *testing.T) {
 	}
 }
 
+// TestParseExtensions_Empty verifies empty extension input returns no entries.
 func TestParseExtensions_Empty(t *testing.T) {
 	t.Parallel()
 
