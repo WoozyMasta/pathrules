@@ -43,6 +43,16 @@ func (m *Matcher) Decide(path string, isDir bool) MatchResult {
 	return m.decideNormalized(normalizePath(path), isDir)
 }
 
+// Included reports whether path is included by decision policy.
+func (m *Matcher) Included(path string, isDir bool) bool {
+	return m.Decide(path, isDir).Included
+}
+
+// Excluded reports whether path is excluded by decision policy.
+func (m *Matcher) Excluded(path string, isDir bool) bool {
+	return !m.Decide(path, isDir).Included
+}
+
 // decideNormalized evaluates a candidate that the caller guarantees is already in normalizePath's
 // normal form (e.g. Provider trims a known-clean prefix off an already-normalized path per ancestor directory).
 // Skipping re-normalization here matters:
@@ -74,14 +84,4 @@ func (m *Matcher) decideNormalized(candidate string, isDir bool) MatchResult {
 	}
 
 	return res
-}
-
-// Included reports whether path is included by decision policy.
-func (m *Matcher) Included(path string, isDir bool) bool {
-	return m.Decide(path, isDir).Included
-}
-
-// Excluded reports whether path is excluded by decision policy.
-func (m *Matcher) Excluded(path string, isDir bool) bool {
-	return !m.Decide(path, isDir).Included
 }

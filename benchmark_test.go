@@ -448,49 +448,6 @@ func BenchmarkProviderDecideDeepChain(b *testing.B) {
 	}
 }
 
-// buildDeepChainTree creates a chain of depth nested directories,
-// each with its own rules file, and returns the leaf's relative directory and file name.
-// Even levels contribute a filler exclude rule that never matches the leaf;
-// odd levels contribute a filler include rule;
-// the deepest level also excludes the leaf file itself so the final decision depends
-// on that last directory's rules file being reached and merged with its ancestors.
-func buildDeepChainTree(b *testing.B, root string, depth int) (relDir string, leafName string) {
-	b.Helper()
-
-	const leaf = "leaf.bin"
-
-	dir := root
-	names := make([]string, 0, depth)
-
-	for i := range depth {
-		name := fmt.Sprintf("lvl%03d", i)
-		names = append(names, name)
-		dir = filepath.Join(dir, name)
-
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			b.Fatal(err)
-		}
-
-		var rules string
-
-		if i%2 == 0 {
-			rules = fmt.Sprintf("*.tmp_%03d\n", i)
-		} else {
-			rules = fmt.Sprintf("!keep_%03d.bin\n*.bak_%03d\n", i, i)
-		}
-
-		if i == depth-1 {
-			rules += leaf + "\n"
-		}
-
-		if err := os.WriteFile(filepath.Join(dir, defaultRulesFileName), []byte(rules), 0o600); err != nil {
-			b.Fatal(err)
-		}
-	}
-
-	return strings.Join(names, "/"), leaf
-}
-
 // BenchmarkNewProviderBaseRules measures provider construction with base rules.
 func BenchmarkNewProviderBaseRules(b *testing.B) {
 	root := b.TempDir()
@@ -543,6 +500,49 @@ func BenchmarkNewProviderBaseRules(b *testing.B) {
 			}
 		}
 	})
+}
+
+// buildDeepChainTree creates a chain of depth nested directories,
+// each with its own rules file, and returns the leaf's relative directory and file name.
+// Even levels contribute a filler exclude rule that never matches the leaf;
+// odd levels contribute a filler include rule;
+// the deepest level also excludes the leaf file itself so the final decision depends
+// on that last directory's rules file being reached and merged with its ancestors.
+func buildDeepChainTree(b *testing.B, root string, depth int) (relDir string, leafName string) {
+	b.Helper()
+
+	const leaf = "leaf.bin"
+
+	dir := root
+	names := make([]string, 0, depth)
+
+	for i := range depth {
+		name := fmt.Sprintf("lvl%03d", i)
+		names = append(names, name)
+		dir = filepath.Join(dir, name)
+
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			b.Fatal(err)
+		}
+
+		var rules string
+
+		if i%2 == 0 {
+			rules = fmt.Sprintf("*.tmp_%03d\n", i)
+		} else {
+			rules = fmt.Sprintf("!keep_%03d.bin\n*.bak_%03d\n", i, i)
+		}
+
+		if i == depth-1 {
+			rules += leaf + "\n"
+		}
+
+		if err := os.WriteFile(filepath.Join(dir, defaultRulesFileName), []byte(rules), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	return strings.Join(names, "/"), leaf
 }
 
 // buildExactRules creates exact-match rules for benchmarks.

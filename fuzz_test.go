@@ -19,6 +19,9 @@ const (
 	fuzzMaxPathLen = 8 * 1024
 	// fuzzMaxRuleCount limits generated rule counts in fuzz tests.
 	fuzzMaxRuleCount = 2000
+	// fuzzGarbagePath is an adversarial candidate path: embedded NUL,
+	// an escape control character, and an invalid UTF-8 byte.
+	fuzzGarbagePath = "\x00weird\x1bpath\xff"
 )
 
 // fuzzGarbageSeeds are adversarial rule-file contents simulating
@@ -36,10 +39,6 @@ var fuzzGarbageSeeds = []string{
 	"\x1b[31m*.tmp\x07\x0b\x0c\n",
 	strings.Repeat("a", 70*1024),
 }
-
-// fuzzGarbagePath is an adversarial candidate path: embedded NUL,
-// an escape control character, and an invalid UTF-8 byte.
-const fuzzGarbagePath = "\x00weird\x1bpath\xff"
 
 // FuzzParseRules feeds arbitrary bytes through ParseRules and makes sure the parser never panics,
 // and that every successfully parsed rule set either compiles or fails compilation with a normal error.

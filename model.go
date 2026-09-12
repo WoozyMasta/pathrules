@@ -4,9 +4,6 @@
 
 package pathrules
 
-// Action represents a decision action of one rule.
-type Action uint8
-
 const (
 	// ActionUnknown is unset/invalid action placeholder.
 	ActionUnknown Action = iota
@@ -51,6 +48,9 @@ type MatcherOptions struct {
 	// When enabled, that normalization stops: use "/" for path separators and "\X" for a literal X.
 	EnableEscaping bool `json:"enable_escaping,omitempty" yaml:"enable_escaping,omitempty"`
 }
+
+// Action represents a decision action of one rule.
+type Action uint8
 
 // MatchResult is a deterministic decision produced by matcher.
 type MatchResult struct {
