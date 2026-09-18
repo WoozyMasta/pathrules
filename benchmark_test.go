@@ -30,7 +30,7 @@ var (
 
 // BenchmarkParseRules measures parsing generated rule sources.
 func BenchmarkParseRules(b *testing.B) {
-	src := buildBenchmarkRulesSource(benchRuleCount)
+	src := buildBenchmarkRulesSource()
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -49,7 +49,7 @@ func BenchmarkParseRules(b *testing.B) {
 
 // BenchmarkParseRulesCustomPrefixes measures parsing with non-default prefixes.
 func BenchmarkParseRulesCustomPrefixes(b *testing.B) {
-	src := buildBenchmarkRulesSource(benchRuleCount)
+	src := buildBenchmarkRulesSource()
 	src = strings.ReplaceAll(src, "#", ";;")
 	src = strings.ReplaceAll(src, "!", "~")
 	opts := ParseOptions{
@@ -74,7 +74,7 @@ func BenchmarkParseRulesCustomPrefixes(b *testing.B) {
 
 // BenchmarkNewMatcher measures matcher construction for generated rules.
 func BenchmarkNewMatcher(b *testing.B) {
-	rules, err := ParseRulesString(buildBenchmarkRulesSource(benchRuleCount), ParseOptions{})
+	rules, err := ParseRulesString(buildBenchmarkRulesSource(), ParseOptions{})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func BenchmarkNewMatcher(b *testing.B) {
 
 // BenchmarkMatcherDecide measures decisions across generated paths.
 func BenchmarkMatcherDecide(b *testing.B) {
-	rules, err := ParseRulesString(buildBenchmarkRulesSource(benchRuleCount), ParseOptions{})
+	rules, err := ParseRulesString(buildBenchmarkRulesSource(), ParseOptions{})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func BenchmarkMatcherDecide(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	paths := benchmarkPaths(benchPathCount)
+	paths := benchmarkPaths()
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -162,7 +162,7 @@ func BenchmarkMatcherDecideBraceExpansion(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	paths := benchmarkPaths(benchPathCount)
+	paths := benchmarkPaths()
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -255,7 +255,7 @@ func BenchmarkProviderDecideCached(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	paths := benchmarkPaths(benchPathCount)
+	paths := benchmarkPaths()
 
 	// Warm provider cache before timed loop.
 	for i := 0; i < len(paths) && i < 64; i++ {
@@ -280,7 +280,7 @@ func BenchmarkProviderDecideCold(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
 
-	paths := benchmarkPaths(benchPathCount)
+	paths := benchmarkPaths()
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -521,7 +521,7 @@ func buildDeepChainTree(b *testing.B, root string, depth int) (relDir string, le
 		names = append(names, name)
 		dir = filepath.Join(dir, name)
 
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			b.Fatal(err)
 		}
 
@@ -618,16 +618,16 @@ func buildPositionalDecideRules(ruleCount int) []Rule {
 }
 
 // buildBenchmarkRulesSource creates textual rule input for benchmarks.
-func buildBenchmarkRulesSource(ruleCount int) string {
+func buildBenchmarkRulesSource() string {
 	var sb strings.Builder
 
-	sb.Grow(ruleCount * 18)
+	sb.Grow(benchRuleCount * 18)
 
 	sb.WriteString("# bench rules\n")
 	sb.WriteString("*.tmp\n")
 	sb.WriteString("!keep.tmp\n")
 
-	for i := range ruleCount {
+	for i := range benchRuleCount {
 		switch i % 6 {
 		case 0:
 			_, _ = fmt.Fprintf(&sb, "assets/group_%03d/**\n", i%37)
@@ -648,9 +648,9 @@ func buildBenchmarkRulesSource(ruleCount int) string {
 }
 
 // benchmarkPaths creates representative paths for matcher benchmarks.
-func benchmarkPaths(pathCount int) []string {
-	paths := make([]string, 0, pathCount)
-	for i := range pathCount {
+func benchmarkPaths() []string {
+	paths := make([]string, 0, benchPathCount)
+	for i := range benchPathCount {
 		switch i % 7 {
 		case 0:
 			paths = append(paths, fmt.Sprintf("assets/group_%03d/tex_%05d.paa", i%37, i))
@@ -694,15 +694,15 @@ func benchmarkDirEntriesList(entryCount int) []DirEntry {
 func prepareProviderBenchTree(b *testing.B, root string) {
 	b.Helper()
 
-	if err := os.MkdirAll(filepath.Join(root, "assets"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "assets"), 0o750); err != nil {
 		b.Fatal(err)
 	}
 
-	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o750); err != nil {
 		b.Fatal(err)
 	}
 
-	if err := os.MkdirAll(filepath.Join(root, "docs", "section_000"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "docs", "section_000"), 0o750); err != nil {
 		b.Fatal(err)
 	}
 

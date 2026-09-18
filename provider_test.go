@@ -20,7 +20,7 @@ func TestProviderRecursiveOverrides(t *testing.T) {
 	root := t.TempDir()
 	writeRulesFile(t, filepath.Join(root, ".pboignore"), "*.tmp\n")
 
-	if err := os.MkdirAll(filepath.Join(root, "textures"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "textures"), 0o750); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 
@@ -477,7 +477,7 @@ func TestProviderRejectsRulesSymlinkEscapeWhenEnabled(t *testing.T) {
 func writeRulesFile(t *testing.T, path string, content string) {
 	t.Helper()
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatalf("MkdirAll(%s): %v", filepath.Dir(path), err)
 	}
 

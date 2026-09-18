@@ -43,7 +43,8 @@ var fuzzGarbageSeeds = []string{
 // FuzzParseRules feeds arbitrary bytes through ParseRules and makes sure the parser never panics,
 // and that every successfully parsed rule set either compiles or fails compilation with a normal error.
 func FuzzParseRules(f *testing.F) {
-	seeds := []string{
+	seeds := make([]string, 0, 8+len(fuzzGarbageSeeds))
+	seeds = append(seeds,
 		"",
 		"# comment only\n",
 		"*.tmp\n!keep.tmp\n",
@@ -52,7 +53,7 @@ func FuzzParseRules(f *testing.F) {
 		"file[0-2].txt\n",
 		"trailing space \n",
 		"assets/group/**\n!assets/group/keep_*.paa\n",
-	}
+	)
 	seeds = append(seeds, fuzzGarbageSeeds...)
 
 	for _, s := range seeds {
@@ -82,7 +83,8 @@ func FuzzParseRules(f *testing.F) {
 // FuzzNewMatcher feeds arbitrary rule-file text through the parser
 // and compiler and makes sure compilation never panics and never hangs.
 func FuzzNewMatcher(f *testing.F) {
-	seeds := []string{
+	seeds := make([]string, 0, 7+len(fuzzGarbageSeeds))
+	seeds = append(seeds,
 		"*.tmp\n!keep.tmp\nbuild/\n!build/keep.txt\n",
 		"/config/*.cpp\n",
 		"file[0-2].txt\n",
@@ -90,7 +92,7 @@ func FuzzNewMatcher(f *testing.F) {
 		"scripts/module_010/*.c\n",
 		"data/file_[0-9].bin\n",
 		"!docs/section/**/*.md\n",
-	}
+	)
 	seeds = append(seeds, fuzzGarbageSeeds...)
 
 	for _, s := range seeds {
@@ -243,7 +245,7 @@ func FuzzProviderDecide(f *testing.F) {
 		}
 
 		subDir := filepath.Join(root, "sub")
-		if err := os.MkdirAll(subDir, 0o755); err != nil {
+		if err := os.MkdirAll(subDir, 0o750); err != nil {
 			t.Fatalf("MkdirAll: %v", err)
 		}
 
