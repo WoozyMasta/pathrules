@@ -71,7 +71,8 @@ func (m *Matcher) decideNormalized(candidate string, isDir bool) MatchResult {
 
 	// Scan backward: the first hit found this way is the highest-index match,
 	// i.e. the last-match-wins winner, so it is safe to stop immediately.
-	for i, v := range slices.Backward(m.compiled) {
+	for i := range slices.Backward(m.compiled) {
+		v := &m.compiled[i]
 		if !v.matches(candidate, isDir) {
 			continue
 		}

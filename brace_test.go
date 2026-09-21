@@ -103,7 +103,7 @@ func TestExpandBracesLimitExceeded(t *testing.T) {
 	t.Parallel()
 
 	group := "{a,b,c,d,e,f,g,h,i,j}"
-	pattern := group + group + group // 10*10*10 = 1000 > 256
+	pattern := group + group + group // Three groups of ten exceed the expansion limit.
 
 	_, err := expandBraces(pattern, false)
 	if !errors.Is(err, ErrInvalidPattern) {
