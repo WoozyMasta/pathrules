@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning][].
 ### Removed
 -->
 
+## Unreleased
+
+### Added
+
+* Strict pattern validation, Unicode code-point wildcards,
+  POSIX character classes, and bounded brace expansion.
+
+### Changed
+
+* Matcher paths now require canonical valid UTF-8 relative virtual paths,
+  and invalid input returns `ErrInvalidPath`.
+* Pattern escaping is always enabled; `Matcher.Decide`,
+  `Included` and `Excluded` return validation errors.
+* Rules-file parsing preserves escapes and trailing tabs, bounds its input,
+  and includes physical line numbers in malformed-line errors.
+
 ## [0.3.0][] - 2026-08-07
 
 ### Added

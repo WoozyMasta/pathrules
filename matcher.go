@@ -4,7 +4,10 @@
 
 package pathrules
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // Matcher evaluates path decisions against compiled ordered rules.
 type Matcher struct {
@@ -17,11 +20,19 @@ type Matcher struct {
 func NewMatcher(rules []Rule, opts MatcherOptions) (*Matcher, error) {
 	opts.applyDefaults()
 
+	if !opts.DefaultAction.valid() {
+		return nil, fmt.Errorf("%w: unsupported default action %d", ErrInvalidMatcherOptions, opts.DefaultAction)
+	}
+
+	if len(rules) > maxRules {
+		return nil, fmt.Errorf("%w: matcher has %d rules, maximum is %d", ErrLimitExceeded, len(rules), maxRules)
+	}
+
 	compiled := make([]compiledRule, 0, len(rules))
-	for _, rule := range rules {
+	for i, rule := range rules {
 		cr, err := compileRule(rule, opts)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("rule %d: %w", i, err)
 		}
 
 		compiled = append(compiled, cr)
@@ -34,35 +45,51 @@ func NewMatcher(rules []Rule, opts MatcherOptions) (*Matcher, error) {
 	}, nil
 }
 
-// Decide returns deterministic include/exclude decision for one path.
+// Decide returns a deterministic include/exclude decision for one valid path.
+// It returns ErrInvalidPath when path is not canonical.
 //
 // Decision policy:
 //   - last matched rule wins
 //   - if no rule matched, default action is used
-func (m *Matcher) Decide(path string, isDir bool) MatchResult {
-	return m.decideNormalized(normalizePath(path), isDir)
+func (m *Matcher) Decide(path string, isDir bool) (MatchResult, error) {
+	if err := validateCandidate(path); err != nil {
+		return MatchResult{}, err
+	}
+
+	return m.decideValidated(path, isDir), nil
 }
 
 // Included reports whether path is included by decision policy.
-func (m *Matcher) Included(path string, isDir bool) bool {
-	return m.Decide(path, isDir).Included
+func (m *Matcher) Included(path string, isDir bool) (bool, error) {
+	decision, err := m.Decide(path, isDir)
+	if err != nil {
+		return false, err
+	}
+
+	return decision.Included, nil
 }
 
 // Excluded reports whether path is excluded by decision policy.
-func (m *Matcher) Excluded(path string, isDir bool) bool {
-	return !m.Decide(path, isDir).Included
+func (m *Matcher) Excluded(path string, isDir bool) (bool, error) {
+	decision, err := m.Decide(path, isDir)
+	if err != nil {
+		return false, err
+	}
+
+	return !decision.Included, nil
 }
 
-// decideNormalized evaluates a candidate that the caller guarantees is already in normalizePath's
-// normal form (e.g. Provider trims a known-clean prefix off an already-normalized path per ancestor directory).
-// Skipping re-normalization here matters:
-// profiling showed normalizePath accounting for roughly a third of CPU time in Provider.DecideInDir,
-// since every per-directory matcher call was re-normalizing an already-clean candidate.
-func (m *Matcher) decideNormalized(candidate string, isDir bool) MatchResult {
+// decideValidated evaluates a candidate validated by the public boundary or Provider.
+func (m *Matcher) decideValidated(candidate string, isDir bool) MatchResult {
 	if m.caseInsensitive {
 		candidate = asciiLower(candidate)
 	}
 
+	return m.decideFolded(candidate, isDir)
+}
+
+// decideFolded evaluates a validated candidate that has already been ASCII-folded when needed.
+func (m *Matcher) decideFolded(candidate string, isDir bool) MatchResult {
 	res := MatchResult{
 		Included:  m.defaultAction == ActionInclude,
 		Matched:   false,
@@ -79,7 +106,7 @@ func (m *Matcher) decideNormalized(candidate string, isDir bool) MatchResult {
 
 		res.Matched = true
 		res.RuleIndex = i
-		res.Included = v.source.Action == ActionInclude
+		res.Included = v.action == ActionInclude
 
 		break
 	}

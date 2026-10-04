@@ -10,658 +10,431 @@ import (
 	"testing"
 )
 
-// TestMatcherIgnoreMode verifies matching rules exclude paths in ignore mode.
-func TestMatcherIgnoreMode(t *testing.T) {
+// TestMatcherPathAndDirectorySemantics verifies anchoring and directory inheritance.
+func TestMatcherPathAndDirectorySemantics(t *testing.T) {
 	t.Parallel()
 
-	rules, err := ParseRulesString(`
-*.tmp
-!keep.tmp
-build/
-!build/keep.txt
-`, ParseOptions{})
-	if err != nil {
-		t.Fatalf("ParseRulesString: %v", err)
+	tests := []struct {
+		pattern string
+		path    string
+		isDir   bool
+		matched bool
+	}{
+		{pattern: "foo", path: "x/foo", isDir: false, matched: true},
+		{pattern: "foo", path: "x\ny/foo", isDir: false, matched: true},
+		{pattern: "foo", path: "foo/bar", isDir: false, matched: false},
+		{pattern: "/foo", path: "foo", isDir: false, matched: true},
+		{pattern: "/foo", path: "x/foo", isDir: false, matched: false},
+		{pattern: "foo/bar", path: "foo/bar", isDir: false, matched: true},
+		{pattern: "foo/bar", path: "x/foo/bar", isDir: false, matched: false},
+		{pattern: "**/foo/bar", path: "foo/bar", isDir: false, matched: true},
+		{pattern: "**/foo/bar", path: "x/foo/bar", isDir: false, matched: true},
+		{pattern: "/build/", path: "build", isDir: false, matched: false},
+		{pattern: "/build/", path: "build", isDir: true, matched: true},
+		{pattern: "/build/", path: "build/file", isDir: false, matched: true},
+		{pattern: "a/b*/", path: "a/b", isDir: false, matched: false},
+		{pattern: "a/b*/", path: "a/b/file", isDir: false, matched: true},
+		{pattern: "a/[b]/", path: "a/b", isDir: false, matched: false},
+		{pattern: "a/[b]/", path: "a/b/file", isDir: false, matched: true},
+		{pattern: "/docs/**", path: "docs/a/b.md", isDir: false, matched: true},
+		{pattern: "/docs/**", path: "docs", isDir: true, matched: false},
+		{pattern: "/**/.DS_Store", path: ".DS_Store", isDir: false, matched: true},
+		{pattern: "/**/.DS_Store", path: "docs/.DS_Store", isDir: false, matched: true},
+		{pattern: "docs/{en,ru}/**", path: "nested/docs/en/index.md", isDir: false, matched: false},
+		{pattern: "**/docs/{en,ru}/**", path: "nested/docs/en/index.md", isDir: false, matched: true},
 	}
+	for _, test := range tests {
+		t.Run(test.pattern+"/"+test.path, func(t *testing.T) {
+			t.Parallel()
 
-	m, err := NewMatcher(rules, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if m.Included("a.tmp", false) {
-		t.Fatalf("a.tmp must be excluded")
-	}
-
-	if !m.Included("keep.tmp", false) {
-		t.Fatalf("keep.tmp must be included")
-	}
-
-	if m.Included("build/a.txt", false) {
-		t.Fatalf("build/a.txt must be excluded")
-	}
-
-	if !m.Included("build/keep.txt", false) {
-		t.Fatalf("build/keep.txt must be included by last matching rule")
+			matcher := newTestMatcher(
+				t,
+				[]Rule{{Action: ActionExclude, Pattern: test.pattern}},
+				MatcherOptions{EnableBraceExpansion: strings.Contains(test.pattern, "{")},
+			)
+			assertMatch(t, matcher, test.path, test.isDir, test.matched)
+		})
 	}
 }
 
-// TestMatcherAllowListMode verifies matching rules include paths in allow-list mode.
-func TestMatcherAllowListMode(t *testing.T) {
+// TestMatcherDoubleStarSemantics verifies recursive wildcard component behavior.
+func TestMatcherDoubleStarSemantics(t *testing.T) {
 	t.Parallel()
 
-	rules := []Rule{
-		{Action: ActionInclude, Pattern: "*.paa"},
-		{Action: ActionInclude, Pattern: "textures/**"},
+	tests := []struct {
+		pattern string
+		path    string
+		isDir   bool
+		matched bool
+	}{
+		{pattern: "a/**/b", path: "a/b", isDir: false, matched: true},
+		{pattern: "a/***/b", path: "a/b", isDir: false, matched: true},
+		{pattern: "a/**/b", path: "a/x/y/b", isDir: false, matched: true},
+		{pattern: "a/**b", path: "a/x/y/b", isDir: false, matched: false},
+		{pattern: "a/x**/b", path: "a/xyz/q/b", isDir: false, matched: false},
+		{pattern: "a/**", path: "a", isDir: true, matched: false},
+		{pattern: "a/**", path: "a/file", isDir: false, matched: true},
+		{pattern: "a/**/", path: "a/file", isDir: false, matched: false},
+		{pattern: "a/**/", path: "a/sub", isDir: true, matched: true},
+		{pattern: "a/**/", path: "a/sub/file", isDir: false, matched: true},
+		{pattern: "**", path: "x/y", isDir: false, matched: true},
+		{pattern: "/**", path: "x/y", isDir: false, matched: true},
+		{pattern: "a/**/b", path: "a/x\ny/b", isDir: false, matched: true},
 	}
+	for _, test := range tests {
+		t.Run(test.pattern+"/"+test.path, func(t *testing.T) {
+			t.Parallel()
 
-	m, err := NewMatcher(rules, MatcherOptions{
-		DefaultAction: ActionExclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Included("image.paa", false) {
-		t.Fatalf("image.paa must be included")
-	}
-
-	if !m.Included("textures/ui/a.png", false) {
-		t.Fatalf("textures/ui/a.png must be included")
-	}
-
-	if m.Included("scripts/main.c", false) {
-		t.Fatalf("scripts/main.c must be excluded by default")
+			matcher := newTestMatcher(
+				t,
+				[]Rule{{Action: ActionExclude, Pattern: test.pattern}},
+				MatcherOptions{},
+			)
+			assertMatch(t, matcher, test.path, test.isDir, test.matched)
+		})
 	}
 }
 
-// TestMatcherAnchoredPattern verifies patterns match from the root only.
-func TestMatcherAnchoredPattern(t *testing.T) {
+// TestMatcherEscapingAndUnicode verifies escapes and Unicode code-point matching.
+func TestMatcherEscapingAndUnicode(t *testing.T) {
 	t.Parallel()
 
-	rules := []Rule{
-		{Action: ActionExclude, Pattern: "/config/*.cpp"},
+	tests := []struct {
+		pattern string
+		path    string
+		matched bool
+	}{
+		{pattern: `file\*.txt`, path: "file*.txt", matched: true},
+		{pattern: `file\*.txt`, path: "fileA.txt", matched: false},
+		{pattern: `data\[0\].bin`, path: "data[0].bin", matched: true},
+		{pattern: `\[`, path: "[", matched: true},
+		{pattern: `[\]]`, path: "]", matched: true},
+		{pattern: `foo\/bar`, path: "foo/bar", matched: true},
+		{pattern: "é[ab]", path: "éa", matched: true},
+		{pattern: "?", path: "é", matched: true},
+		{pattern: "??", path: "é", matched: false},
+		{pattern: "*a", path: "*ba", matched: true},
+	}
+	for _, test := range tests {
+		t.Run(test.pattern+"/"+test.path, func(t *testing.T) {
+			t.Parallel()
+
+			matcher := newTestMatcher(
+				t,
+				[]Rule{{Action: ActionExclude, Pattern: test.pattern}},
+				MatcherOptions{},
+			)
+			assertMatch(t, matcher, test.path, false, test.matched)
+		})
 	}
 
-	m, err := NewMatcher(rules, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Excluded("config/server.cpp", false) {
-		t.Fatalf("config/server.cpp must be excluded")
-	}
-
-	if m.Excluded("addons/config/server.cpp", false) {
-		t.Fatalf("addons/config/server.cpp must not match anchored pattern")
+	if _, err := NewMatcher(
+		[]Rule{{Action: ActionExclude, Pattern: `dangling\`}},
+		MatcherOptions{},
+	); !errors.Is(err, ErrInvalidPattern) {
+		t.Fatalf("dangling escape error=%v, want ErrInvalidPattern", err)
 	}
 }
 
-// TestMatcherAnchoredComponentPattern verifies anchored component patterns.
-func TestMatcherAnchoredComponentPattern(t *testing.T) {
+// TestMatcherCharacterClasses verifies class syntax and separator exclusion.
+func TestMatcherCharacterClasses(t *testing.T) {
 	t.Parallel()
 
-	rules := []Rule{
-		{Action: ActionExclude, Pattern: "/root.txt"},
+	tests := []struct {
+		pattern string
+		path    string
+		fold    bool
+		matched bool
+	}{
+		{pattern: "[!x]", path: "é", fold: false, matched: true},
+		{pattern: "[^x]", path: "é", fold: false, matched: true},
+		{pattern: "[!A]", path: "a", fold: true, matched: false},
+		{pattern: "[A-z]", path: "_", fold: true, matched: true},
+		{pattern: "[[:upper:]]", path: "a", fold: true, matched: true},
+		{pattern: "[[:digit:]]", path: "7", fold: false, matched: true},
+		{pattern: "[]a]", path: "]", fold: false, matched: true},
+		{pattern: `[a\-z]`, path: "-", fold: false, matched: true},
+		{pattern: `[a\-z]`, path: "m", fold: false, matched: false},
+		{pattern: "[[]", path: "[", fold: false, matched: true},
+		{pattern: "a/a[.-0]b", path: "a/a/b", fold: false, matched: false},
+		{pattern: "a/a[!x]b", path: "a/a/b", fold: false, matched: false},
+		{pattern: "[[:lower:]]", path: "é", fold: false, matched: false},
+		{pattern: "[Ä]", path: "ä", fold: true, matched: false},
+	}
+	for _, test := range tests {
+		t.Run(test.pattern+"/"+test.path, func(t *testing.T) {
+			t.Parallel()
+
+			matcher := newTestMatcher(
+				t,
+				[]Rule{{Action: ActionExclude, Pattern: test.pattern}},
+				MatcherOptions{CaseInsensitive: test.fold},
+			)
+			assertMatch(t, matcher, test.path, false, test.matched)
+		})
 	}
 
-	m, err := NewMatcher(rules, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Excluded("root.txt", false) {
-		t.Fatalf("root.txt must be excluded")
-	}
-
-	if m.Excluded("dir/root.txt", false) {
-		t.Fatalf("dir/root.txt must not match anchored component pattern")
-	}
-}
-
-// TestMatcherAnchoredDirOnlyComponentPattern verifies anchored directory-only component patterns.
-func TestMatcherAnchoredDirOnlyComponentPattern(t *testing.T) {
-	t.Parallel()
-
-	rules := []Rule{
-		{Action: ActionExclude, Pattern: "/build/"},
-	}
-
-	m, err := NewMatcher(rules, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Excluded("build/a.txt", false) {
-		t.Fatalf("build/a.txt must be excluded")
-	}
-
-	if m.Excluded("src/build/a.txt", false) {
-		t.Fatalf("src/build/a.txt must not match anchored dir-only component pattern")
-	}
-}
-
-// TestMatcherCharClass verifies character class matching.
-func TestMatcherCharClass(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: "file[0-2].txt"},
-	}, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Excluded("file1.txt", false) {
-		t.Fatalf("file1.txt must be excluded")
-	}
-
-	if m.Excluded("file9.txt", false) {
-		t.Fatalf("file9.txt must not match char class pattern")
-	}
-}
-
-// TestMatcherCaseInsensitive verifies case-insensitive matching.
-func TestMatcherCaseInsensitive(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: "*.CPP"},
-	}, MatcherOptions{
-		CaseInsensitive: true,
-		DefaultAction:   ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Excluded(`src\MAIN.cpp`, false) {
-		t.Fatalf("src\\MAIN.cpp must be excluded in case-insensitive mode")
-	}
-}
-
-// TestMatcherDecideNormalizesEdgeCasePaths verifies path normalization before matching.
-func TestMatcherDecideNormalizesEdgeCasePaths(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: "etc/passwd"},
-	}, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	// Matcher.Decide has no error return:
-	// it normalizes whatever it is given and never panics.
-	// Path-safety validation is Provider's job, not Matcher's.
-	//
-	// "/etc/passwd", the Windows-separated form, and "./etc/passwd"
-	// all normalize to the candidate "etc/passwd" and hit the exclude rule.
-	matchCases := []string{"/etc/passwd", `\etc\passwd`, "./etc/passwd"}
-	for _, path := range matchCases {
-		if !m.Excluded(path, false) {
-			t.Fatalf("Excluded(%q)=false, want true (normalizes to etc/passwd)", path)
-		}
-	}
-
-	// "", ".", and ".." all normalize to an empty candidate,
-	// which never matches any rule, so the default action (Include) applies.
-	emptyCases := []string{"", ".", ".."}
-	for _, path := range emptyCases {
-		if m.Excluded(path, false) {
-			t.Fatalf("Excluded(%q)=true, want false (normalizes to empty candidate)", path)
+	for _, pattern := range []string{
+		"foo[", "[z-a]", "[[:missing:]]", "[a-[[:upper:]]]", "[[:upper:]-a]",
+		"[]", "[a/b]", "a//b", "/", "a/.", "a/..", `a/\.`, `a/\.\./b`,
+		string([]byte{'x', 0xff}),
+		strings.Repeat("[", 4096),
+	} {
+		if _, err := NewMatcher(
+			[]Rule{{Action: ActionExclude, Pattern: pattern}},
+			MatcherOptions{},
+		); !errors.Is(
+			err,
+			ErrInvalidPattern,
+		) {
+			t.Errorf("NewMatcher(%q) error=%v, want ErrInvalidPattern", pattern, err)
 		}
 	}
 }
 
-// TestMatcherDecideHandlesInvalidUTF8Path verifies invalid UTF-8 paths are handled safely.
-func TestMatcherDecideHandlesInvalidUTF8Path(t *testing.T) {
+// TestMatcherBraceAlternativesOwnTheirPathFlags verifies per-alternative slash flags.
+func TestMatcherBraceAlternativesOwnTheirPathFlags(t *testing.T) {
 	t.Parallel()
 
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: "*.tmp"},
-	}, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
+	matcher := newTestMatcher(
+		t,
+		[]Rule{{Action: ActionExclude, Pattern: "{foo/,/root,bar}"}},
+		MatcherOptions{EnableBraceExpansion: true},
+	)
+	assertMatch(t, matcher, "foo/file", false, true)
+	assertMatch(t, matcher, "x/root", false, false)
+	assertMatch(t, matcher, "root", false, true)
+	assertMatch(t, matcher, "x/bar", false, true)
+	assertMatch(t, matcher, "bar", false, true)
 
-	invalid := string([]byte{0xff, 0xfe, '/', 0x80, 0x81, '.', 't', 'm', 'p'})
-
-	// Matching is byte-oriented (no rune decoding),
-	// so invalid UTF-8 must neither panic nor be silently dropped: it still matches "*.tmp".
-	if !m.Excluded(invalid, false) {
-		t.Fatalf("Excluded(invalid UTF-8 path)=false, want true")
+	if result := assertMatch(t, matcher, "root", false, true); result.RuleIndex != 0 {
+		t.Fatalf("expanded rule index=%d, want original rule index 0", result.RuleIndex)
 	}
 }
 
-// TestMatcherDecideHandlesVeryLongPatternAndPath verifies long inputs are handled.
-func TestMatcherDecideHandlesVeryLongPatternAndPath(t *testing.T) {
+// TestMatcherConsumerShapedBraceRules verifies representative consumer patterns.
+func TestMatcherConsumerShapedBraceRules(t *testing.T) {
 	t.Parallel()
 
-	longName := strings.Repeat("a", 20000) + ".bin"
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: longName},
-	}, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
+	tests := []struct {
+		pattern string
+		path    string
+		fold    bool
+		matched bool
+	}{
+		{
+			pattern: "/{LICENSE,LICENCE}{,.md,.markdown,.txt}",
+			path:    "LICENCE.markdown",
+			fold:    false,
+			matched: true,
+		},
+		{
+			pattern: "/{LICENSE,LICENCE}{,.md,.markdown,.txt}",
+			path:    "nested/LICENSE.md",
+			fold:    false,
+			matched: false,
+		},
+		{
+			pattern: "/THIRD[-_]PARTY[-_]NOTICES{,.md,.txt}",
+			path:    "THIRD_PARTY-NOTICES.txt",
+			fold:    false,
+			matched: true,
+		},
+		{
+			pattern: "/THIRD[-_]PARTY[-_]NOTICES{,.md,.txt}",
+			path:    "THIRD/PARTY-NOTICES.txt",
+			fold:    false,
+			matched: false,
+		},
+		{
+			pattern: "/{.github,.gitlab}/SECURITY{,.md,.markdown,.txt}",
+			path:    ".github/SECURITY.md",
+			fold:    false,
+			matched: true,
+		},
+		{
+			pattern: "/{.github,.gitlab}/SECURITY{,.md,.markdown,.txt}",
+			path:    ".gitlab/SECURITY.txt",
+			fold:    false,
+			matched: true,
+		},
+		{
+			pattern: "/{.github,.gitlab}/SECURITY{,.md,.markdown,.txt}",
+			path:    "nested/.github/SECURITY.md",
+			fold:    false,
+			matched: false,
+		},
+		{
+			pattern: "/README{,.md,.markdown,.mdown,.txt}",
+			path:    "Readme.MD",
+			fold:    false,
+			matched: false,
+		},
+		{
+			pattern: "/README{,.md,.markdown,.mdown,.txt}",
+			path:    "Readme.MD",
+			fold:    true,
+			matched: true,
+		},
 	}
+	for _, test := range tests {
+		t.Run(test.pattern+"/"+test.path, func(t *testing.T) {
+			t.Parallel()
 
-	if !m.Excluded(longName, false) {
-		t.Fatalf("Excluded(longName)=false, want true")
-	}
-
-	almostSame := strings.Repeat("a", 19999) + "b.bin"
-	if m.Excluded(almostSame, false) {
-		t.Fatalf("Excluded(almostSame)=true, want false")
-	}
-
-	veryLongUnrelatedPath := strings.Repeat("dir/", 5000) + "file.txt"
-	if m.Excluded(veryLongUnrelatedPath, false) {
-		t.Fatalf("Excluded(veryLongUnrelatedPath)=true, want false")
+			matcher := newTestMatcher(
+				t,
+				[]Rule{{
+					Action:  ActionInclude,
+					Pattern: test.pattern,
+				}},
+				MatcherOptions{
+					DefaultAction:        ActionExclude,
+					CaseInsensitive:      test.fold,
+					EnableBraceExpansion: true,
+				})
+			assertMatch(t, matcher, test.path, false, test.matched)
+		})
 	}
 }
 
-// TestMatcherDefaultActionFallback verifies unmatched paths use the configured default action.
-func TestMatcherDefaultActionFallback(t *testing.T) {
+// TestMatcherCaseInsensitiveRangesAndBraceExpansion verifies option interactions.
+func TestMatcherCaseInsensitiveRangesAndBraceExpansion(t *testing.T) {
 	t.Parallel()
 
-	m, err := NewMatcher(nil, MatcherOptions{})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
+	matcher := newTestMatcher(
+		t,
+		[]Rule{{
+			Action:  ActionExclude,
+			Pattern: "{[A-z],FILE.MD,FILE.TXT}",
+		}},
+		MatcherOptions{
+			CaseInsensitive:      true,
+			EnableBraceExpansion: true,
+		},
+	)
+	assertMatch(t, matcher, "_", false, true)
+	assertMatch(t, matcher, "file.txt", false, true)
+	assertMatch(t, matcher, "Ä", false, false)
+}
+
+// TestMatcherRejectsInvalidPathsAndOptions verifies public boundary validation.
+func TestMatcherRejectsInvalidPathsAndOptions(t *testing.T) {
+	t.Parallel()
+
+	matcher := newTestMatcher(t, nil, MatcherOptions{})
+	for _, candidate := range []string{
+		"", ".", "..", "/a", "a/", "./a", "a//b", "a/../b", "a/.", "a\x00b", string([]byte{0xff}),
+	} {
+		if _, err := matcher.Decide(candidate, false); !errors.Is(err, ErrInvalidPath) {
+			t.Errorf("Decide(%q) error=%v, want ErrInvalidPath", candidate, err)
+		}
 	}
 
-	got := m.Decide("file.txt", false)
-	if !got.Included || got.Matched || got.RuleIndex != -1 {
-		t.Fatalf("unexpected fallback decision: %+v", got)
+	if included, err := matcher.Included("", false); included || !errors.Is(err, ErrInvalidPath) {
+		t.Errorf("Included(empty)=(%v, %v), want false and ErrInvalidPath", included, err)
+	}
+
+	valid := newTestMatcher(t, []Rule{{Action: ActionExclude, Pattern: `a\\b`}}, MatcherOptions{})
+	assertMatch(t, valid, `a\b`, false, true)
+	assertMatch(t, valid, "C:/foo", false, false)
+
+	if _, err := NewMatcher(nil, MatcherOptions{DefaultAction: Action(99)}); !errors.Is(err, ErrInvalidMatcherOptions) {
+		t.Fatalf("invalid default action error=%v, want ErrInvalidMatcherOptions", err)
+	}
+
+	if _, err := NewMatcher(nil, MatcherOptions{}); err != nil {
+		t.Fatalf("empty matcher: %v", err)
 	}
 }
 
-// TestMatcherDecideRuleIndexIsLastMatch verifies the result identifies the last matching rule.
-func TestMatcherDecideRuleIndexIsLastMatch(t *testing.T) {
+// TestMatcherPreservesPatternWhitespace verifies direct and parsed whitespace behavior.
+func TestMatcherPreservesPatternWhitespace(t *testing.T) {
+	t.Parallel()
+
+	matcher := newTestMatcher(t, []Rule{{Action: ActionExclude, Pattern: "foo "}}, MatcherOptions{})
+	assertMatch(t, matcher, "foo ", false, true)
+	assertMatch(t, matcher, "foo", false, false)
+
+	parsed, err := ParseRulesString("foo ", ParseOptions{})
+	if err != nil || len(parsed) != 1 || parsed[0].Pattern != "foo" {
+		t.Fatalf("default parsed rules=%+v err=%v", parsed, err)
+	}
+
+	parsed, err = ParseRulesString("foo\\ ", ParseOptions{})
+	if err != nil || len(parsed) != 1 || parsed[0].Pattern != `foo\ ` {
+		t.Fatalf("escaped-space rules=%+v err=%v", parsed, err)
+	}
+}
+
+// TestMatcherLiteralRuleIndexAndLongInputs verifies rule indices and long paths.
+func TestMatcherLiteralRuleIndexAndLongInputs(t *testing.T) {
 	t.Parallel()
 
 	rules := []Rule{
 		{Action: ActionExclude, Pattern: "*.tmp"},
 		{Action: ActionInclude, Pattern: "*.tmp"},
 		{Action: ActionExclude, Pattern: "keep.tmp"},
-		{Action: ActionInclude, Pattern: "keep.tmp"},
+	}
+	matcher := newTestMatcher(t, rules, MatcherOptions{DefaultAction: ActionExclude})
+	result := assertMatch(t, matcher, "keep.tmp", false, true)
+
+	if result.RuleIndex != 2 || result.Included {
+		t.Fatalf("decision=%+v, want last matching rule index 2 and exclude", result)
 	}
 
-	m, err := NewMatcher(rules, MatcherOptions{
-		DefaultAction: ActionExclude,
-	})
+	result = assertMatch(t, matcher, "other.tmp", false, true)
+	if result.RuleIndex != 1 || !result.Included {
+		t.Fatalf("decision=%+v, want rule index 1 and include", result)
+	}
+
+	longName := strings.Repeat("a", 20_000) + ".bin"
+	longMatcher := newTestMatcher(t, []Rule{{Action: ActionExclude, Pattern: longName}}, MatcherOptions{})
+	assertMatch(t, longMatcher, longName, false, true)
+}
+
+// TestMatcherResourceLimits verifies compiled rule and pattern caps.
+func TestMatcherResourceLimits(t *testing.T) {
+	t.Parallel()
+
+	if _, err := NewMatcher(make([]Rule, maxRules+1), MatcherOptions{}); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("too many rules error=%v, want ErrLimitExceeded", err)
+	}
+
+	if _, err := NewMatcher(
+		[]Rule{{Action: ActionExclude, Pattern: strings.Repeat("a", maxPatternBytes+1)}},
+		MatcherOptions{},
+	); !errors.Is(
+		err,
+		ErrLimitExceeded,
+	) {
+		t.Fatalf("oversized pattern error=%v, want ErrLimitExceeded", err)
+	}
+}
+
+// newTestMatcher constructs a matcher and fails the current test on error.
+func newTestMatcher(t *testing.T, rules []Rule, options MatcherOptions) *Matcher {
+	t.Helper()
+
+	matcher, err := NewMatcher(rules, options)
 	if err != nil {
 		t.Fatalf("NewMatcher: %v", err)
 	}
 
-	got := m.Decide("keep.tmp", false)
-	if !got.Matched || got.RuleIndex != 3 || !got.Included {
-		t.Fatalf("expected last matching rule (index 3, included) to win, got %+v", got)
-	}
-
-	got = m.Decide("other.tmp", false)
-	if !got.Matched || got.RuleIndex != 1 || !got.Included {
-		t.Fatalf("expected rule index 1 (include) to win over rule 0, got %+v", got)
-	}
+	return matcher
 }
 
-// TestMatcherTrailingDoubleStar verifies a trailing double-star matches descendants.
-func TestMatcherTrailingDoubleStar(t *testing.T) {
-	t.Parallel()
+// assertMatch checks whether one candidate matches and returns its decision.
+func assertMatch(t *testing.T, matcher *Matcher, candidate string, isDir bool, matched bool) MatchResult {
+	t.Helper()
 
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: "assets/group/**"},
-	}, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
+	result, err := matcher.Decide(candidate, isDir)
 	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
+		t.Fatalf("Decide(%q, %v): %v", candidate, isDir, err)
 	}
 
-	if !m.Excluded("assets/group/file.paa", false) {
-		t.Fatalf("assets/group/file.paa must be excluded")
+	if result.Matched != matched {
+		t.Fatalf("Decide(%q, %v).Matched=%v, want %v", candidate, isDir, result.Matched, matched)
 	}
 
-	if !m.Excluded("mods/assets/group/file.paa", false) {
-		t.Fatalf("mods/assets/group/file.paa must be excluded by unanchored rule")
-	}
-
-	if m.Excluded("assets/group", true) {
-		t.Fatalf("assets/group must not match trailing /** without descendant component")
-	}
-}
-
-// TestMatcherUnanchoredPathWildcard verifies unanchored wildcards match path components.
-func TestMatcherUnanchoredPathWildcard(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: "scripts/module_010/*.c"},
-	}, MatcherOptions{
-		DefaultAction: ActionInclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Excluded("scripts/module_010/main.c", false) {
-		t.Fatalf("scripts/module_010/main.c must be excluded")
-	}
-
-	if !m.Excluded("addons/scripts/module_010/main.c", false) {
-		t.Fatalf("addons/scripts/module_010/main.c must be excluded by unanchored rule")
-	}
-
-	if m.Excluded("scripts/module_010/sub/main.c", false) {
-		t.Fatalf("scripts/module_010/sub/main.c must not match single-segment wildcard")
-	}
-}
-
-// TestMatcherBraceExpansionDisabledByDefault verifies brace expansion is opt-in.
-func TestMatcherBraceExpansionDisabledByDefault(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: "*.{md,txt}"},
-	}, MatcherOptions{
-		DefaultAction: ActionExclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	// EnableBraceExpansion defaults to false: "{" and "}" stay literal characters.
-	if m.Included("readme.md", false) {
-		t.Fatalf("readme.md must not be included when brace expansion is disabled")
-	}
-
-	if !m.Included("readme.{md,txt}", false) {
-		t.Fatalf("readme.{md,txt} (literal) must be included when brace expansion is disabled")
-	}
-}
-
-// TestMatcherBraceExpansionEnabled verifies enabled brace expansion matches alternatives.
-func TestMatcherBraceExpansionEnabled(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: "*.{md,txt}"},
-	}, MatcherOptions{
-		DefaultAction:        ActionExclude,
-		EnableBraceExpansion: true,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Included("readme.md", false) {
-		t.Fatalf("readme.md must be included")
-	}
-
-	if !m.Included("readme.txt", false) {
-		t.Fatalf("readme.txt must be included")
-	}
-
-	if m.Included("readme.rst", false) {
-		t.Fatalf("readme.rst must not be included")
-	}
-}
-
-// TestMatcherBraceExpansionCaseInsensitive verifies case folding with brace expansion.
-func TestMatcherBraceExpansionCaseInsensitive(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: "*.{MD,TXT}"},
-	}, MatcherOptions{
-		DefaultAction:        ActionExclude,
-		CaseInsensitive:      true,
-		EnableBraceExpansion: true,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Included("README.MD", false) {
-		t.Fatalf("README.MD must be included in case-insensitive mode")
-	}
-}
-
-// TestMatcherBraceExpansionAnchoredDirOnly verifies anchored directory patterns after expansion.
-func TestMatcherBraceExpansionAnchoredDirOnly(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: "/{docs,doc}/"},
-	}, MatcherOptions{
-		DefaultAction:        ActionInclude,
-		EnableBraceExpansion: true,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Excluded("docs/readme.txt", false) {
-		t.Fatalf("docs/readme.txt must be excluded")
-	}
-
-	if !m.Excluded("doc/readme.txt", false) {
-		t.Fatalf("doc/readme.txt must be excluded")
-	}
-
-	if m.Excluded("other/readme.txt", false) {
-		t.Fatalf("other/readme.txt must not be excluded")
-	}
-
-	if m.Excluded("sub/docs/readme.txt", false) {
-		t.Fatalf("sub/docs/readme.txt must not match anchored brace group")
-	}
-}
-
-// TestMatcherBraceExpansionSlashInsideGroup verifies expanded alternatives may contain separators.
-func TestMatcherBraceExpansionSlashInsideGroup(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionExclude, Pattern: "a/{b,c}/d"},
-	}, MatcherOptions{
-		DefaultAction:        ActionInclude,
-		EnableBraceExpansion: true,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Excluded("a/b/d", false) {
-		t.Fatalf("a/b/d must be excluded")
-	}
-
-	if !m.Excluded("a/c/d", false) {
-		t.Fatalf("a/c/d must be excluded")
-	}
-
-	if m.Excluded("a/e/d", false) {
-		t.Fatalf("a/e/d must not be excluded")
-	}
-}
-
-// TestMatcherBraceExpansionNestedRejected verifies nested groups fail matcher construction.
-func TestMatcherBraceExpansionNestedRejected(t *testing.T) {
-	t.Parallel()
-
-	_, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: "foo.{md,{adoc,asciidoc}}"},
-	}, MatcherOptions{
-		EnableBraceExpansion: true,
-	})
-	if !errors.Is(err, ErrInvalidPattern) {
-		t.Fatalf("NewMatcher: got err=%v, want ErrInvalidPattern", err)
-	}
-}
-
-// TestMatcherEscapingDisabledByDefault verifies escaping is opt-in.
-func TestMatcherEscapingDisabledByDefault(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: `file\*.txt`},
-	}, MatcherOptions{
-		DefaultAction: ActionExclude,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	// EnableEscaping defaults to false:
-	// "\" is still normalized to "/" (Windows-style path input),
-	// so this pattern means the path "file/*.txt", not a literal "*".
-	if !m.Included("file/anything.txt", false) {
-		t.Fatalf("file/anything.txt must be included")
-	}
-
-	if m.Included("file*.txt", false) {
-		t.Fatalf("file*.txt must not be included when escaping is disabled")
-	}
-}
-
-// TestMatcherEscapingLiteralWildcard verifies an escaped wildcard is matched literally.
-func TestMatcherEscapingLiteralWildcard(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: `file\*.txt`},
-	}, MatcherOptions{
-		DefaultAction:  ActionExclude,
-		EnableEscaping: true,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Included("file*.txt", false) {
-		t.Fatalf("file*.txt (literal) must be included")
-	}
-
-	if m.Included("fileA.txt", false) {
-		t.Fatalf("fileA.txt must not be included: \\* is a literal star, not a wildcard")
-	}
-}
-
-// TestMatcherEscapingLiteralCharClassBracket verifies an escaped bracket is matched literally.
-func TestMatcherEscapingLiteralCharClassBracket(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: `data\[0\].bin`},
-	}, MatcherOptions{
-		DefaultAction:  ActionExclude,
-		EnableEscaping: true,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Included("data[0].bin", false) {
-		t.Fatalf("data[0].bin (literal) must be included")
-	}
-
-	if m.Included("data0.bin", false) {
-		t.Fatalf("data0.bin must not be included: \\[ \\] are literal brackets, not a char class")
-	}
-}
-
-// TestMatcherEscapingCaseInsensitive verifies escaping works with case folding.
-func TestMatcherEscapingCaseInsensitive(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: `FILE\*.TXT`},
-	}, MatcherOptions{
-		DefaultAction:   ActionExclude,
-		CaseInsensitive: true,
-		EnableEscaping:  true,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Included("file*.txt", false) {
-		t.Fatalf("file*.txt must be included in case-insensitive mode")
-	}
-}
-
-// TestMatcherEscapingWithBraceExpansion verifies escaping works with brace expansion.
-func TestMatcherEscapingWithBraceExpansion(t *testing.T) {
-	t.Parallel()
-
-	m, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: `file\{v1\}.{md,txt}`},
-	}, MatcherOptions{
-		DefaultAction:        ActionExclude,
-		EnableBraceExpansion: true,
-		EnableEscaping:       true,
-	})
-	if err != nil {
-		t.Fatalf("NewMatcher: %v", err)
-	}
-
-	if !m.Included("file{v1}.md", false) {
-		t.Fatalf("file{v1}.md must be included")
-	}
-
-	if !m.Included("file{v1}.txt", false) {
-		t.Fatalf("file{v1}.txt must be included")
-	}
-
-	if m.Included("fileXv1X.md", false) {
-		t.Fatalf("fileXv1X.md must not be included: \\{ \\} are literal braces")
-	}
-}
-
-// Without EnableEscaping, EnableBraceExpansion's strict grammar leaves no way
-// to write a literal "{": any "{" must form a valid >=2-alternative group or compilation fails.
-func TestMatcherLiteralBraceRequiresEscapingWhenExpansionEnabled(t *testing.T) {
-	t.Parallel()
-
-	_, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: "notes{draft}.txt"},
-	}, MatcherOptions{
-		EnableBraceExpansion: true,
-	})
-	if !errors.Is(err, ErrInvalidPattern) {
-		t.Fatalf("NewMatcher: got err=%v, want ErrInvalidPattern", err)
-	}
-}
-
-// TestMatcherBraceExpansionLimitExceeded verifies excessive expansion is rejected.
-func TestMatcherBraceExpansionLimitExceeded(t *testing.T) {
-	t.Parallel()
-
-	group := "{a,b,c,d,e,f,g,h,i,j}"
-
-	_, err := NewMatcher([]Rule{
-		{Action: ActionInclude, Pattern: group + group + group},
-	}, MatcherOptions{
-		EnableBraceExpansion: true,
-	})
-	if !errors.Is(err, ErrInvalidPattern) {
-		t.Fatalf("NewMatcher: got err=%v, want ErrInvalidPattern", err)
-	}
+	return result
 }

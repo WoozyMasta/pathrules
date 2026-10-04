@@ -12,8 +12,8 @@ go get github.com/woozymasta/pathrules
 
 * gitignore-like patterns: `*`, `?`, `**`, `**/`, `[char-class]`
 * optional brace alternation: `{a,b,c}` (`EnableBraceExpansion`, off by default)
-* optional backslash escaping of metacharacters: `\*`, `\{`, ...
-  (`EnableEscaping`, off by default, independent of `EnableBraceExpansion`)
+* backslash escaping of the next code point: `\*`, `\{`, `\\`, ...
+* optional ASCII-only case-insensitive matching, disabled by default on every OS
 * leading `/` anchored rules
 * trailing `/` directory-only rules
 * `!` negation support
@@ -34,8 +34,8 @@ m, _ := pathrules.NewMatcher(rules, pathrules.MatcherOptions{
     DefaultAction: pathrules.ActionInclude,
 })
 
-_ = m.Included("keep.tmp", false) // true
-_ = m.Included("a.tmp", false)    // false
+_, _ = m.Included("keep.tmp", false) // true
+_, _ = m.Included("a.tmp", false)    // false
 ```
 
 ## Custom Parse Options
@@ -76,8 +76,8 @@ m, _ := pathrules.NewMatcher([]pathrules.Rule{
     EnableBraceExpansion: true,
 })
 
-_ = m.Included("README", false)    // true
-_ = m.Included("README.md", false) // true
+_, _ = m.Included("README", false)    // true
+_, _ = m.Included("README.md", false) // true
 ```
 
 Empty alternatives (`{,.md}`) and multiple groups (cartesian product,
@@ -88,29 +88,35 @@ The grammar is strict: once enabled, every `{` must open a complete,
 non-nested group with at least two comma-separated alternatives
 that are not all empty
 (so `foo{bar}`, `foo{}`, and `foo{,}` are all compile errors, not literal text).
-A literal `{` then requires `EnableEscaping`.
+Escape a literal brace with a backslash.
 
 ## Escaping
 
-`\X` (a literal `X`) for pattern metacharacters - `\*`, `\?`, `\[`, `\]`,
-`\{`, `\}`, `\,`, `\\` - is opt-in via `MatcherOptions.EnableEscaping`,
-independent of `EnableBraceExpansion`.
-Disabled by default, so a pattern's backslashes keep being normalized
-to `/` (Windows-style path input), same as when this option does not exist:
+`\X` matches the next code point literally.
+Escaping is always enabled and independent of brace expansion.
+Use `/` for path separators; `\/` is also accepted as a separator.
+A dangling escape is an invalid pattern:
 
 ```go
 m, _ := pathrules.NewMatcher([]pathrules.Rule{
     {Action: pathrules.ActionInclude, Pattern: `file\*.txt`},
 }, pathrules.MatcherOptions{
-    DefaultAction:  pathrules.ActionExclude,
-    EnableEscaping: true,
+    DefaultAction: pathrules.ActionExclude,
 })
 
-_ = m.Included("file*.txt", false) // true, literal "*"
-_ = m.Included("fileA.txt", false) // false
+_, _ = m.Included("file*.txt", false) // true, literal "*"
+_, _ = m.Included("fileA.txt", false) // false
 ```
 
-Once enabled, use `/` for path separators instead of `\`.
+Candidate paths must be valid UTF-8 canonical relative virtual paths.
+They cannot be empty or absolute,
+contain empty, `.` or `..` components, or contain NUL.
+Invalid candidates return `ErrInvalidPath`
+from `Decide`, `Included` and `Excluded`.
+
+`MatcherOptions.CaseInsensitive` folds only ASCII letters.
+It is false by default on every platform;
+non-ASCII case variants remain distinct.
 
 ## Recursive Provider
 

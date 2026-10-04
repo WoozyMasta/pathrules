@@ -5,50 +5,21 @@
 package pathrules
 
 import (
-	"path"
+	"io/fs"
 	"strings"
+	"unicode/utf8"
 )
 
-// normalizePath normalizes matching path to slash-separated relative clean form.
-func normalizePath(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if strings.Contains(raw, `\`) {
-		raw = strings.ReplaceAll(raw, `\`, `/`)
+// validateCandidate validates a canonical root-relative virtual path.
+func validateCandidate(candidate string) error {
+	if candidate == "." ||
+		!fs.ValidPath(candidate) ||
+		strings.IndexByte(candidate, 0) >= 0 ||
+		!utf8.ValidString(candidate) {
+		return ErrInvalidPath
 	}
 
-	raw = strings.TrimPrefix(raw, "./")
-	raw = strings.TrimPrefix(raw, "/")
-
-	if raw == "" {
-		return ""
-	}
-
-	// Fast path for already-normalized relative paths.
-	if isSimpleNormalizedPath(raw) {
-		return raw
-	}
-
-	raw = path.Clean("/" + raw)
-	raw = strings.TrimPrefix(raw, "/")
-
-	if raw == "." {
-		return ""
-	}
-
-	return strings.TrimSuffix(raw, "/")
-}
-
-// normalizePattern normalizes source pattern for compilation.
-// When escaping is false, backslashes are normalized to "/"
-// (Windows-style path input, same as when EnableEscaping does not exist).
-// When true, backslashes are left as-is for the compiler to resolve as escape sequences.
-func normalizePattern(raw string, escaping bool) string {
-	raw = strings.TrimSpace(raw)
-	if !escaping {
-		raw = strings.ReplaceAll(raw, `\`, `/`)
-	}
-
-	return raw
+	return nil
 }
 
 // asciiLower converts only ASCII A-Z to a-z and leaves all other bytes unchanged.
@@ -67,23 +38,4 @@ func asciiLower(s string) string {
 	}
 
 	return s
-}
-
-// isSimpleNormalizedPath reports whether path is already normalized enough to skip path.Clean.
-func isSimpleNormalizedPath(path string) bool {
-	if path == "" ||
-		path == "." ||
-		path == ".." ||
-		strings.HasPrefix(path, "/") ||
-		strings.HasSuffix(path, "/") ||
-		strings.HasPrefix(path, "./") ||
-		strings.HasPrefix(path, "../") ||
-		strings.Contains(path, "//") ||
-		strings.Contains(path, "/./") ||
-		strings.Contains(path, "/../") ||
-		strings.HasSuffix(path, "/..") {
-		return false
-	}
-
-	return true
 }

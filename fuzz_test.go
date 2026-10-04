@@ -29,7 +29,7 @@ const (
 // raw binary bytes, invalid UTF-8 sequences, an embedded NUL byte, a UTF-8 BOM,
 // control characters (ESC/BEL/vertical tab), lone CR without LF,
 // and one very long line with no newline at all
-// (which should hit bufio.Scanner's line-too-long path).
+// (which should hit the configured line-size limit).
 var fuzzGarbageSeeds = []string{
 	string([]byte{0x00, 0x01, 0x02, 0x03, 0x04, 0xff, 0xfe, 0xfd, 0x7f}),
 	"\xef\xbb\xbf*.tmp\n",
@@ -61,9 +61,8 @@ func FuzzParseRules(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		// No size skip here: ParseRules is a single O(n) scan
+		// No size skip here: ParseRules is a bounded O(n) scan
 		// and must handle oversized/garbage input
-		// (including bufio.Scanner's line-too-long path)
 		// as a normal error, not a panic.
 		rules, err := ParseRules(bytes.NewReader(data), ParseOptions{})
 		if err != nil {
@@ -156,7 +155,10 @@ func FuzzMatcherDecide(f *testing.F) {
 			return
 		}
 
-		res := m.Decide(path, isDir)
+		res, err := m.Decide(path, isDir)
+		if err != nil {
+			return
+		}
 
 		if res.RuleIndex < -1 {
 			t.Fatalf("RuleIndex=%d, want >= -1", res.RuleIndex)
@@ -172,7 +174,7 @@ func FuzzMatcherDecide(f *testing.F) {
 	})
 }
 
-// FuzzExpandBraces feeds arbitrary pattern text and an escaping flag through expandBraces
+// FuzzExpandBraces feeds arbitrary pattern text through expandBraces
 // and checks it never panics, never hangs, and only ever returns either a non-empty result
 // bounded by maxBraceExpansions or an ErrInvalidPattern.
 func FuzzExpandBraces(f *testing.F) {
@@ -193,27 +195,26 @@ func FuzzExpandBraces(f *testing.F) {
 		"path/[{,}]file",
 	}
 	for _, s := range seeds {
-		f.Add(s, false)
-		f.Add(s, true)
+		f.Add(s)
 	}
 
-	f.Fuzz(func(t *testing.T, pattern string, escaping bool) {
+	f.Fuzz(func(t *testing.T, pattern string) {
 		if len(pattern) > fuzzMaxRuleTextLen {
 			t.Skip("input too large for fuzz budget")
 		}
 
-		result, err := expandBraces(pattern, escaping)
+		result, err := expandBraces(pattern)
 		if err != nil {
 			return
 		}
 
 		if len(result) == 0 {
-			t.Fatalf("expandBraces(%q, %v) returned no alternatives and no error", pattern, escaping)
+			t.Fatalf("expandBraces(%q) returned no alternatives and no error", pattern)
 		}
 
 		if len(result) > maxBraceExpansions {
-			t.Fatalf("expandBraces(%q, %v) returned %d alternatives, want <= %d",
-				pattern, escaping, len(result), maxBraceExpansions)
+			t.Fatalf("expandBraces(%q) returned %d alternatives, want <= %d",
+				pattern, len(result), maxBraceExpansions)
 		}
 	})
 }

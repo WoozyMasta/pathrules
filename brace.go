@@ -6,35 +6,23 @@ package pathrules
 
 import (
 	"fmt"
-	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
-// maxBraceExpansions is the hard, non-configurable cap
-// on the number of alternatives one pattern may expand into.
-// It exists purely as a safety limit against combinatorial explosion
-// from adjacent brace groups.
+// maxBraceExpansions caps alternatives produced by one source rule.
 const maxBraceExpansions = 256
 
-// braceGroup is one top-level "{a,b,c}" alternation group found in a pattern.
+// braceGroup is one parsed top-level brace alternation.
 type braceGroup struct {
-	alts  []string // alts holds the group's comma-separated alternatives, in source order.
-	start int      // start is the index of the group's "{" in the source pattern.
-	end   int      // end is the index of the group's matching "}" in the source pattern.
+	alts  []string
+	start int
+	end   int
 }
 
-// expandBraces expands top-level brace alternation groups
-// in pattern into the cartesian product of alternatives.
-//
-// Every unescaped "{" outside a "[...]" character class starts an alternation group and must form a complete,
-// non-nested group with at least two comma-separated alternatives that are not all empty;
-// anything else (unterminated, single alternative, nested, all-empty)
-// is ErrInvalidPattern - there is no "no comma means literal" fallback.
-// When escaping is true, "\{", "\}", "\," and "\\" are literal and do not participate in group syntax;
-// a literal "{" otherwise requires escaping.
-// Expansion is capped at maxBraceExpansions alternatives per pattern.
-func expandBraces(pattern string, escaping bool) ([]string, error) {
-	groups, err := findBraceGroups(pattern, escaping)
+// expandBraces expands top-level brace alternations while preserving source order.
+func expandBraces(pattern string) ([]string, error) {
+	groups, err := findBraceGroups(pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -44,162 +32,188 @@ func expandBraces(pattern string, escaping bool) ([]string, error) {
 	}
 
 	total := 1
-	for _, g := range groups {
-		total *= len(g.alts)
-		if total > maxBraceExpansions {
-			return nil, fmt.Errorf("%w: brace expansion exceeds limit of %d alternatives",
-				ErrInvalidPattern, maxBraceExpansions)
+	for _, group := range groups {
+		if len(group.alts) > maxBraceExpansions/total {
+			return nil, fmt.Errorf("%w: brace alternatives exceed %d", ErrLimitExceeded, maxBraceExpansions)
+		}
+
+		total *= len(group.alts)
+	}
+
+	if expandedBytes(pattern, groups, total) > maxExpandedPatternBytes {
+		return nil, fmt.Errorf("%w: expanded patterns exceed %d total bytes", ErrLimitExceeded, maxExpandedPatternBytes)
+	}
+
+	return cartesianExpand(pattern, groups, total), nil
+}
+
+// expandedBytes computes the total expanded size without materializing alternatives.
+func expandedBytes(pattern string, groups []braceGroup, total int) int {
+	baseBytes := len(pattern)
+	maxBytesPerPattern := len(pattern)
+
+	for _, group := range groups {
+		baseBytes -= group.end + 1 - group.start
+		maxAlternative := 0
+
+		for _, alternative := range group.alts {
+			maxAlternative = max(maxAlternative, len(alternative))
+		}
+
+		maxBytesPerPattern += maxAlternative - (group.end + 1 - group.start)
+	}
+
+	if maxBytesPerPattern > maxPatternBytes {
+		return maxExpandedPatternBytes + 1
+	}
+
+	bytesPerAlternative := baseBytes * total
+	for _, group := range groups {
+		groupFactor := total / len(group.alts)
+		for _, alternative := range group.alts {
+			if len(alternative) > (maxExpandedPatternBytes-bytesPerAlternative)/groupFactor {
+				return maxExpandedPatternBytes + 1
+			}
+
+			bytesPerAlternative += len(alternative) * groupFactor
 		}
 	}
 
-	return cartesianExpand(pattern, groups), nil
+	return bytesPerAlternative
 }
 
-// findBraceGroups scans pattern left to right for top-level brace groups,
-// skipping "[...]" character classes and, when escaping is true,
-// escaped bytes, so neither is mistaken for group syntax.
-func findBraceGroups(pattern string, escaping bool) ([]braceGroup, error) {
+// findBraceGroups scans groups and skips escaped runes and character classes.
+func findBraceGroups(pattern string) ([]braceGroup, error) {
 	var groups []braceGroup
 
-	i := 0
-	for i < len(pattern) {
-		switch {
-		case escaping && pattern[i] == '\\':
+	for i := 0; i < len(pattern); {
+		switch pattern[i] {
+		case '\\':
 			i = skipEscaped(pattern, i)
-		case pattern[i] == '[':
-			i = skipCharClass(pattern, i)
-		case pattern[i] == '{':
-			group, next, err := parseBraceGroup(pattern, i, escaping)
+
+		case '[':
+			end := findCharClassEnd(pattern, i)
+			if end < 0 {
+				return nil, fmt.Errorf("%w: unclosed character class", ErrInvalidPattern)
+			}
+
+			i = end + 1
+
+		case '{':
+			group, next, err := parseBraceGroup(pattern, i)
 			if err != nil {
 				return nil, err
 			}
 
 			groups = append(groups, group)
 			i = next
+
 		default:
-			i++
+			_, size := utf8.DecodeRuneInString(pattern[i:])
+			i += size
 		}
 	}
 
 	return groups, nil
 }
 
-// parseBraceGroup parses one brace group starting at pattern[start] ("{"),
-// requiring a matching, non-nested "}" with at least two comma-separated alternatives that are not all empty.
-// It returns the parsed group and the index right after the closing "}".
-func parseBraceGroup(pattern string, start int, escaping bool) (braceGroup, int, error) {
-	j := start + 1
-	altStart := j
+// parseBraceGroup parses one complete non-nested group beginning at start.
+func parseBraceGroup(pattern string, start int) (braceGroup, int, error) {
+	var alternatives []string
 
-	var alts []string
+	altStart := start + 1
 
-	for j < len(pattern) {
-		switch {
-		case escaping && pattern[j] == '\\':
-			j = skipEscaped(pattern, j)
-		case pattern[j] == '[':
-			j = skipCharClass(pattern, j)
-		case pattern[j] == '{':
-			return braceGroup{}, 0, fmt.Errorf("%w: nested brace groups are not supported (%q)",
-				ErrInvalidPattern, pattern)
-		case pattern[j] == ',':
-			alts = append(alts, pattern[altStart:j])
-			j++
-			altStart = j
-		case pattern[j] == '}':
-			alts = append(alts, pattern[altStart:j])
+	for i := altStart; i < len(pattern); {
+		switch pattern[i] {
+		case '\\':
+			i = skipEscaped(pattern, i)
 
-			return validateBraceGroup(pattern, start, j, alts)
+		case '[':
+			end := findCharClassEnd(pattern, i)
+			if end < 0 {
+				return braceGroup{}, 0, fmt.Errorf("%w: unclosed character class", ErrInvalidPattern)
+			}
+
+			i = end + 1
+
+		case '{':
+			return braceGroup{}, 0, fmt.Errorf("%w: nested brace groups are unsupported", ErrInvalidPattern)
+
+		case ',':
+			alternatives = append(alternatives, pattern[altStart:i])
+			i++
+			altStart = i
+
+		case '}':
+			alternatives = append(alternatives, pattern[altStart:i])
+			if len(alternatives) < 2 {
+				return braceGroup{}, 0, fmt.Errorf("%w: brace group needs at least two alternatives", ErrInvalidPattern)
+			}
+
+			allEmpty := true
+
+			for _, alternative := range alternatives {
+				if alternative != "" {
+					allEmpty = false
+
+					break
+				}
+			}
+
+			if allEmpty {
+				return braceGroup{}, 0, fmt.Errorf("%w: brace alternatives cannot all be empty", ErrInvalidPattern)
+			}
+
+			return braceGroup{alts: alternatives, start: start, end: i}, i + 1, nil
+
 		default:
-			j++
+			_, size := utf8.DecodeRuneInString(pattern[i:])
+			i += size
 		}
 	}
 
-	return braceGroup{}, 0, fmt.Errorf("%w: unterminated brace expression (%q)", ErrInvalidPattern, pattern)
+	return braceGroup{}, 0, fmt.Errorf("%w: unterminated brace group", ErrInvalidPattern)
 }
 
-// validateBraceGroup enforces the "at least two alternatives, not all empty"
-// grammar rule and builds the resulting braceGroup.
-func validateBraceGroup(pattern string, start, end int, alts []string) (braceGroup, int, error) {
-	if len(alts) < 2 {
-		return braceGroup{}, 0, fmt.Errorf("%w: brace expression must contain at least two alternatives (%q)",
-			ErrInvalidPattern, pattern)
-	}
-
-	allEmpty := true
-
-	for _, a := range alts {
-		if a != "" {
-			allEmpty = false
-
-			break
-		}
-	}
-
-	if allEmpty {
-		return braceGroup{}, 0, fmt.Errorf("%w: brace expression alternatives must not all be empty (%q)",
-			ErrInvalidPattern, pattern)
-	}
-
-	return braceGroup{start: start, end: end, alts: alts}, end + 1, nil
-}
-
-// skipEscaped returns the index right after the escaped byte pair
-// starting at pattern[i] ("\"), or i+1 for a trailing lone backslash.
+// skipEscaped returns the byte after the rune escaped at i.
 func skipEscaped(pattern string, i int) int {
-	if i+1 < len(pattern) {
-		return i + 2
+	if i+1 >= len(pattern) {
+		return i + 1
 	}
 
-	return i + 1
+	_, size := utf8.DecodeRuneInString(pattern[i+1:])
+
+	return i + 1 + size
 }
 
-// skipCharClass returns the index right after the "[...]" character class starting at pattern[i],
-// or i+1 when pattern[i] does not start a valid one
-// (a lone "[" is then just an ordinary character to the caller).
-func skipCharClass(pattern string, i int) int {
-	if end := findCharClassEnd(pattern, i); end >= 0 {
-		return end + 1
-	}
-
-	return i + 1
-}
-
-// cartesianExpand builds the cartesian product of groups' alternatives,
-// splicing each combination back into pattern's surrounding literal text.
-// The leftmost group varies slowest, matching shell brace-expansion order.
-func cartesianExpand(pattern string, groups []braceGroup) []string {
-	total := 1
-	for _, g := range groups {
-		total *= len(g.alts)
-	}
-
+// cartesianExpand materializes alternatives after their bounds are validated.
+func cartesianExpand(pattern string, groups []braceGroup, total int) []string {
 	results := make([]string, total)
 	indices := make([]int, len(groups))
 
-	for n := 0; n < total; n++ {
-		var b strings.Builder
+	for n := range results {
+		var builder strings.Builder
 
-		prev := 0
-		for gi, g := range groups {
-			b.WriteString(pattern[prev:g.start])
-			b.WriteString(g.alts[indices[gi]])
+		previous := 0
 
-			prev = g.end + 1
+		for groupIndex, group := range groups {
+			builder.WriteString(pattern[previous:group.start])
+			builder.WriteString(group.alts[indices[groupIndex]])
+
+			previous = group.end + 1
 		}
 
-		b.WriteString(pattern[prev:])
+		builder.WriteString(pattern[previous:])
 
-		results[n] = b.String()
+		results[n] = builder.String()
 
-		// Advance the mixed-radix counter, rightmost group first.
-		for gi := range slices.Backward(groups) {
-			indices[gi]++
-			if indices[gi] < len(groups[gi].alts) {
+		for i := len(groups) - 1; i >= 0; i-- {
+			indices[i]++
+			if indices[i] < len(groups[i].alts) {
 				break
 			}
 
-			indices[gi] = 0
+			indices[i] = 0
 		}
 	}
 

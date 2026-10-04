@@ -15,11 +15,12 @@ Basic flow:
     plain/negated actions, comment and negation prefixes, negation disabling, trailing-space handling
   - optionally enable brace alternation patterns like "*.{md,txt}"
     (`MatcherOptions.EnableBraceExpansion`, disabled by default)
-  - optionally enable backslash escaping of pattern metacharacters like "\*"
-    (`MatcherOptions.EnableEscaping`, disabled by default, independent of EnableBraceExpansion)
+  - backslash escapes the next code point in patterns, including metacharacters
+    (always enabled and independent of brace expansion)
   - optionally build extension-based include rules (`ParseExtensions`)
   - compile matcher (`NewMatcher`)
-  - ask for decision (`Decide` / `Included` / `Excluded`)
+  - ask for a decision (`Decide` / `Included` / `Excluded`),
+    which validates and may reject non-canonical candidate paths
 
 For hierarchical rule files, use `Provider`:
   - create provider with root directory and rules file name

@@ -18,6 +18,12 @@ var (
 	ErrInvalidRulesFileName = errors.New("invalid rules file name")
 	// ErrInvalidEntryName indicates invalid directory entry input for batch APIs.
 	ErrInvalidEntryName = errors.New("invalid entry name")
+	// ErrInvalidPath indicates a non-canonical or invalid virtual path.
+	ErrInvalidPath = errors.New("invalid path")
+	// ErrInvalidMatcherOptions indicates unsupported matcher configuration.
+	ErrInvalidMatcherOptions = errors.New("invalid matcher options")
+	// ErrLimitExceeded indicates that a fixed parser or compiler resource limit was exceeded.
+	ErrLimitExceeded = errors.New("limit exceeded")
 	// ErrNilProvider indicates a nil Provider receiver.
 	ErrNilProvider = errors.New("provider is nil")
 	// ErrPathOutsideRoot indicates path traversal or non-relative input path.

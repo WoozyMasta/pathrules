@@ -45,6 +45,61 @@ func TestProviderRecursiveOverrides(t *testing.T) {
 	}
 }
 
+// TestProviderCaseInsensitiveMatchingAcrossDirectoryLayers verifies one case policy across cached levels.
+func TestProviderCaseInsensitiveMatchingAcrossDirectoryLayers(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeRulesFile(t, filepath.Join(root, ".rules"), "*.TMP\n")
+	writeRulesFile(t, filepath.Join(root, "Textures", ".rules"), "!keep.TMP\n")
+
+	provider, err := NewProvider(root, ProviderOptions{
+		RulesFileName: ".rules",
+		MatcherOptions: MatcherOptions{
+			DefaultAction:   ActionInclude,
+			CaseInsensitive: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+
+	if included, err := provider.Included("Textures/a.tmp", false); err != nil || included {
+		t.Fatalf("Included(Textures/a.tmp)=(%v, %v), want excluded", included, err)
+	}
+
+	if included, err := provider.Included("Textures/keep.tmp", false); err != nil || !included {
+		t.Fatalf("Included(Textures/keep.tmp)=(%v, %v), want included", included, err)
+	}
+
+	results, err := provider.DecideInDir("Textures", []DirEntry{
+		{Name: "a.tmp"},
+		{Name: "keep.tmp"},
+	})
+	if err != nil || len(results) != 2 || results[0].Included || !results[1].Included {
+		t.Fatalf("DecideInDir results=%+v err=%v", results, err)
+	}
+}
+
+// TestProviderDirectoryDecisionSkipsItsOwnRules verifies directories use only their containing layers.
+func TestProviderDirectoryDecisionSkipsItsOwnRules(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeRulesFile(t, filepath.Join(root, ".rules"), "*.tmp\n")
+	writeRulesFile(t, filepath.Join(root, "sub", ".rules"), "invalid[\n")
+
+	provider, err := NewProvider(root, ProviderOptions{RulesFileName: ".rules"})
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+
+	result, err := provider.Decide("sub", true)
+	if err != nil || result.Matched || !result.Included {
+		t.Fatalf("Decide(sub, true)=(%+v, %v), want default include without loading sub rules", result, err)
+	}
+}
+
 // TestProviderParseOptionsPropagation verifies parse options apply to rules at every level.
 func TestProviderParseOptionsPropagation(t *testing.T) {
 	t.Parallel()

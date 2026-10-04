@@ -118,7 +118,7 @@ func BenchmarkMatcherDecide(b *testing.B) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		benchDecisionSink = m.Decide(paths[i%len(paths)], false)
+		benchDecisionSink, _ = m.Decide(paths[i%len(paths)], false)
 	}
 }
 
@@ -168,7 +168,7 @@ func BenchmarkMatcherDecideBraceExpansion(b *testing.B) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		benchDecisionSink = m.Decide(paths[i%len(paths)], false)
+		benchDecisionSink, _ = m.Decide(paths[i%len(paths)], false)
 	}
 }
 
@@ -233,7 +233,7 @@ func BenchmarkMatcherDecideByPosition(b *testing.B) {
 				b.ResetTimer()
 
 				for i := 0; i < b.N; i++ {
-					benchDecisionSink = m.Decide(sc.path, false)
+					benchDecisionSink, _ = m.Decide(sc.path, false)
 				}
 			})
 		}
@@ -631,14 +631,19 @@ func buildBenchmarkRulesSource() string {
 		switch i % 6 {
 		case 0:
 			_, _ = fmt.Fprintf(&sb, "assets/group_%03d/**\n", i%37)
+
 		case 1:
 			_, _ = fmt.Fprintf(&sb, "!assets/group_%03d/keep_*.paa\n", i%37)
+
 		case 2:
 			_, _ = fmt.Fprintf(&sb, "/scripts/module_%03d/*.c\n", i%71)
+
 		case 3:
 			_, _ = fmt.Fprintf(&sb, "build_%03d/\n", i%29)
+
 		case 4:
 			_, _ = fmt.Fprintf(&sb, "data/file_%03d_[0-9].bin\n", i%53)
+
 		default:
 			_, _ = fmt.Fprintf(&sb, "!docs/section_%03d/**/*.md\n", i%41)
 		}
@@ -654,16 +659,22 @@ func benchmarkPaths() []string {
 		switch i % 7 {
 		case 0:
 			paths = append(paths, fmt.Sprintf("assets/group_%03d/tex_%05d.paa", i%37, i))
+
 		case 1:
 			paths = append(paths, fmt.Sprintf("assets/group_%03d/keep_%05d.paa", i%37, i))
+
 		case 2:
 			paths = append(paths, fmt.Sprintf("scripts/module_%03d/main_%02d.c", i%71, i%19))
+
 		case 3:
 			paths = append(paths, fmt.Sprintf("build_%03d/cache_%04d.bin", i%29, i))
+
 		case 4:
 			paths = append(paths, fmt.Sprintf("data/file_%03d_%d.bin", i%53, i%10))
+
 		case 5:
 			paths = append(paths, fmt.Sprintf("docs/section_%03d/chapter_%02d/readme.md", i%41, i%17))
+
 		default:
 			paths = append(paths, fmt.Sprintf("misc/file_%05d.txt", i))
 		}

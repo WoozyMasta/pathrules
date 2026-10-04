@@ -6,43 +6,48 @@ package pathrules
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
+)
+
+const (
+	// maxRulesSourceBytes bounds raw rules data, including comments and terminators.
+	maxRulesSourceBytes = 4 << 20
+	// maxRuleLineBytes bounds a physical rule line before line-ending removal.
+	maxRuleLineBytes = 64 << 10
 )
 
 // ParseOptions controls ParseRules line-parsing semantics.
 type ParseOptions struct {
-	// CommentPrefix is the line-comment prefix. Empty defaults to "#".
-	// The comment-prefix check always runs before the negation-prefix check,
-	// so a line matching both is treated as a comment;
-	// do not configure one prefix as a strict prefix of the other (e.g. "#" and "#!").
+	// CommentPrefix marks whole-line comments at column zero.
 	CommentPrefix string `json:"comment_prefix,omitempty" yaml:"comment_prefix,omitempty"`
-	// NegationPrefix is the negation token. Empty defaults to "!".
-	// Only consulted when DisableNegation is false. See CommentPrefix caveat above.
+
+	// NegationPrefix marks rules using NegatedAction.
 	NegationPrefix string `json:"negation_prefix,omitempty" yaml:"negation_prefix,omitempty"`
-	// PlainAction is applied to a plain (non-negated) pattern line.
-	// Zero value defaults to ActionExclude.
+
+	// PlainAction is applied to plain rules; zero defaults to ActionExclude.
 	PlainAction Action `json:"plain_action,omitempty" yaml:"plain_action,omitempty"`
-	// NegatedAction is applied to a negated pattern line.
-	// Zero value defaults to ActionInclude. Unused when DisableNegation is true.
+
+	// NegatedAction is applied to negated rules; zero defaults to ActionInclude.
 	NegatedAction Action `json:"negated_action,omitempty" yaml:"negated_action,omitempty"`
-	// DisableNegation disables negation-prefix handling entirely:
-	// every line uses PlainAction, and a leading NegationPrefix token
-	// (escaped or not) is left in the pattern verbatim.
+
+	// DisableNegation treats NegationPrefix as literal pattern text.
 	DisableNegation bool `json:"disable_negation,omitempty" yaml:"disable_negation,omitempty"`
-	// KeepTrailingSpaces skips trailing-space trimming; only trailing "\r" is stripped.
-	// Default false preserves current trimming behavior.
+
+	// KeepTrailingSpaces preserves trailing ASCII spaces in pattern lines.
 	KeepTrailingSpaces bool `json:"keep_trailing_spaces,omitempty" yaml:"keep_trailing_spaces,omitempty"`
 }
 
 // applyDefaults fills zero-valued options with defaults.
 func (opts *ParseOptions) applyDefaults() {
-	if !opts.PlainAction.valid() {
+	if opts.PlainAction == ActionUnknown {
 		opts.PlainAction = ActionExclude
 	}
 
-	if !opts.NegatedAction.valid() {
+	if opts.NegatedAction == ActionUnknown {
 		opts.NegatedAction = ActionInclude
 	}
 
@@ -55,28 +60,31 @@ func (opts *ParseOptions) applyDefaults() {
 	}
 }
 
-// validate reports configuration conflicts that would make parsing ambiguous.
+// validate rejects prefixes and actions that make line parsing ambiguous.
 func (opts ParseOptions) validate() error {
-	if !opts.DisableNegation && opts.CommentPrefix == opts.NegationPrefix {
-		return fmt.Errorf("%w: comment prefix and negation prefix are both %q",
-			ErrInvalidParseOptions, opts.CommentPrefix)
+	for name, prefix := range map[string]string{
+		"comment":  opts.CommentPrefix,
+		"negation": opts.NegationPrefix,
+	} {
+		if prefix == "" || !utf8.ValidString(prefix) || strings.IndexByte(prefix, 0) >= 0 ||
+			strings.ContainsAny(prefix, "\r\n") || strings.HasPrefix(prefix, `\`) {
+			return fmt.Errorf("%w: invalid %s prefix", ErrInvalidParseOptions, name)
+		}
+	}
+
+	if !opts.PlainAction.valid() || !opts.NegatedAction.valid() {
+		return fmt.Errorf("%w: unsupported plain or negated action", ErrInvalidParseOptions)
+	}
+
+	if !opts.DisableNegation && (strings.HasPrefix(opts.CommentPrefix, opts.NegationPrefix) ||
+		strings.HasPrefix(opts.NegationPrefix, opts.CommentPrefix)) {
+		return fmt.Errorf("%w: comment and negation prefixes overlap", ErrInvalidParseOptions)
 	}
 
 	return nil
 }
 
-// ParseRules parses gitignore-like rules from reader according to opts.
-//
-// Semantics (defaults, i.e. opts == ParseOptions{}):
-//   - blank lines are ignored
-//   - lines starting with the comment prefix ("#" by default) are ignored
-//   - lines starting with the negation prefix ("!" by default)
-//     create an include rule and have the prefix stripped;
-//     other lines create an exclude rule
-//   - "\" + comment prefix and "\" + negation prefix
-//     escape a literal leading comment/negation token
-//
-// See ParseOptions for reconfiguring prefixes and actions.
+// ParseRules parses rule-file lines without compiling pattern syntax.
 func ParseRules(r io.Reader, opts ParseOptions) ([]Rule, error) {
 	opts.applyDefaults()
 
@@ -84,54 +92,66 @@ func ParseRules(r io.Reader, opts ParseOptions) ([]Rule, error) {
 		return nil, err
 	}
 
-	s := bufio.NewScanner(r)
-	rules := make([]Rule, 0, 16)
-	escapedComment := `\` + opts.CommentPrefix
-	escapedNegation := `\` + opts.NegationPrefix
-
-	for s.Scan() {
-		line := strings.TrimRight(s.Text(), "\r")
-		if line == "" {
-			continue
-		}
-
-		if !opts.KeepTrailingSpaces {
-			line = trimTrailingSpaces(line)
-			if line == "" {
-				continue
-			}
-		}
-
-		if strings.HasPrefix(line, opts.CommentPrefix) {
-			continue
-		}
-
-		if strings.HasPrefix(line, escapedComment) {
-			line = line[1:]
-		}
-
-		action := opts.PlainAction
-		if !opts.DisableNegation {
-			if strings.HasPrefix(line, opts.NegationPrefix) {
-				action = opts.NegatedAction
-				line = line[len(opts.NegationPrefix):]
-			} else if strings.HasPrefix(line, escapedNegation) {
-				line = line[1:]
-			}
-		}
-
-		if line == "" {
-			continue
-		}
-
-		rules = append(rules, Rule{
-			Action:  action,
-			Pattern: line,
-		})
+	if r == nil {
+		return nil, fmt.Errorf("read rules: %w", ErrInvalidRule)
 	}
 
-	if err := s.Err(); err != nil {
-		return nil, fmt.Errorf("scan rules: %w", err)
+	reader := bufio.NewReaderSize(r, maxRuleLineBytes+2)
+	rules := make([]Rule, 0, 16)
+	lineNumber := 0
+	totalBytes := 0
+
+	for {
+		fragment, readErr := reader.ReadSlice('\n')
+		if len(fragment) == 0 && readErr == io.EOF {
+			break
+		}
+
+		if errors.Is(readErr, bufio.ErrBufferFull) {
+			return nil, fmt.Errorf(
+				"line %d: %w: line exceeds %d bytes",
+				lineNumber+1,
+				ErrLimitExceeded,
+				maxRuleLineBytes,
+			)
+		}
+
+		if len(fragment) > maxRulesSourceBytes-totalBytes {
+			return nil, fmt.Errorf("%w: rules source exceeds %d bytes", ErrLimitExceeded, maxRulesSourceBytes)
+		}
+
+		totalBytes += len(fragment)
+		lineNumber++
+		lineBytes := fragment
+		terminated := len(lineBytes) > 0 && lineBytes[len(lineBytes)-1] == '\n'
+
+		if terminated {
+			lineBytes = lineBytes[:len(lineBytes)-1]
+		}
+
+		if terminated && len(lineBytes) > 0 && lineBytes[len(lineBytes)-1] == '\r' {
+			lineBytes = lineBytes[:len(lineBytes)-1]
+		}
+
+		rule, keep, err := parseRuleLine(string(lineBytes), opts, lineNumber == 1, lineNumber)
+		if err != nil {
+			return nil, err
+		}
+
+		if keep {
+			rules = append(rules, rule)
+			if len(rules) > maxRules {
+				return nil, fmt.Errorf("line %d: %w: rules count exceeds %d", lineNumber, ErrLimitExceeded, maxRules)
+			}
+		}
+
+		if readErr != nil {
+			if readErr != io.EOF {
+				return nil, fmt.Errorf("read rules: %w", readErr)
+			}
+
+			break
+		}
 	}
 
 	return rules, nil
@@ -142,17 +162,64 @@ func ParseRulesString(src string, opts ParseOptions) ([]Rule, error) {
 	return ParseRules(strings.NewReader(src), opts)
 }
 
-// trimTrailingSpaces removes trailing spaces unless escaped by "\".
-func trimTrailingSpaces(s string) string {
-	for len(s) > 0 && (s[len(s)-1] == ' ' || s[len(s)-1] == '\t') {
-		if len(s) >= 2 && s[len(s)-2] == '\\' {
-			s = s[:len(s)-2] + s[len(s)-1:]
+// parseRuleLine applies validated line-syntax options to one physical source line.
+func parseRuleLine(raw string, opts ParseOptions, firstLine bool, lineNumber int) (Rule, bool, error) {
+	if len(raw) > maxRuleLineBytes {
+		return Rule{}, false, fmt.Errorf(
+			"line %d: %w: line exceeds %d bytes",
+			lineNumber,
+			ErrLimitExceeded,
+			maxRuleLineBytes,
+		)
+	}
 
+	if !utf8.ValidString(raw) || strings.IndexByte(raw, 0) >= 0 {
+		return Rule{}, false, fmt.Errorf(
+			"line %d: %w: line must be valid UTF-8 without NUL",
+			lineNumber,
+			ErrInvalidRule,
+		)
+	}
+
+	if firstLine {
+		raw = strings.TrimPrefix(raw, "\uFEFF")
+	}
+
+	if !opts.KeepTrailingSpaces {
+		raw = trimTrailingSpaces(raw)
+	}
+
+	if raw == "" || strings.HasPrefix(raw, opts.CommentPrefix) {
+		return Rule{}, false, nil
+	}
+
+	action := opts.PlainAction
+	if !opts.DisableNegation && strings.HasPrefix(raw, opts.NegationPrefix) {
+		action = opts.NegatedAction
+		raw = raw[len(opts.NegationPrefix):]
+
+		if raw == "" {
+			return Rule{}, false, fmt.Errorf("line %d: %w: bare negation prefix", lineNumber, ErrInvalidRule)
+		}
+	}
+
+	return Rule{Action: action, Pattern: raw}, true, nil
+}
+
+// trimTrailingSpaces removes unescaped ASCII spaces while retaining escape bytes.
+func trimTrailingSpaces(line string) string {
+	for len(line) > 0 && line[len(line)-1] == ' ' {
+		backslashes := 0
+		for i := len(line) - 2; i >= 0 && line[i] == '\\'; i-- {
+			backslashes++
+		}
+
+		if backslashes%2 != 0 {
 			break
 		}
 
-		s = s[:len(s)-1]
+		line = line[:len(line)-1]
 	}
 
-	return s
+	return line
 }

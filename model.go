@@ -35,18 +35,8 @@ type MatcherOptions struct {
 	//
 	// When enabled, "{" always starts an alternation group and must form a complete,
 	// non-nested group with at least two comma-separated alternatives (not all empty);
-	// anything else is ErrInvalidPattern. A literal "{" then requires EnableEscaping.
+	// anything else is ErrInvalidPattern. A literal "{" can be escaped with a backslash.
 	EnableBraceExpansion bool `json:"enable_brace_expansion,omitempty" yaml:"enable_brace_expansion,omitempty"`
-
-	// EnableEscaping enables backslash-escaping of pattern metacharacters:
-	// "\*", "\?", "\[", "\]", "\{", "\}", "\,", "\\",
-	// and generically, "\X" for any other character X.
-	// Independent of EnableBraceExpansion: useful on its own to match a literal "*" or "?" in a filename.
-	//
-	// Disabled by default, so a pattern's backslashes keep being normalized to "/"
-	// (Windows-style path input), same as when this option does not exist.
-	// When enabled, that normalization stops: use "/" for path separators and "\X" for a literal X.
-	EnableEscaping bool `json:"enable_escaping,omitempty" yaml:"enable_escaping,omitempty"`
 }
 
 // Action represents a decision action of one rule.
@@ -64,7 +54,7 @@ type MatchResult struct {
 
 // applyDefaults fills zero-valued options with defaults.
 func (opts *MatcherOptions) applyDefaults() {
-	if !opts.DefaultAction.valid() {
+	if opts.DefaultAction == ActionUnknown {
 		opts.DefaultAction = ActionInclude
 	}
 }

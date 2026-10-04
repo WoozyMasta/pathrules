@@ -5,12 +5,14 @@
 package pathrules
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // defaultRulesFileName is the rules file name used when none is configured.
@@ -21,12 +23,16 @@ type ProviderOptions struct {
 	// RulesFileName is the rules file loaded in each directory in the path chain.
 	// Empty value defaults to ".pathrules".
 	RulesFileName string `json:"rules_file_name,omitempty" yaml:"rules_file_name,omitempty"`
+
 	// BaseRules are in-memory rules evaluated before directory-loaded rules.
 	BaseRules []Rule `json:"base_rules,omitempty" yaml:"base_rules,omitempty"`
+
 	// ParseOptions controls how each directory's rules file is parsed.
 	ParseOptions ParseOptions `json:"parse_options" yaml:"parse_options"`
+
 	// MatcherOptions controls rule matching behavior for all compiled matchers.
 	MatcherOptions MatcherOptions `json:"matcher_options" yaml:"matcher_options"`
+
 	// EnableSymlinkEscapeCheck enables resolved-path validation to block
 	// symlink/junction escapes outside provider root.
 	// Default is false for lower cold-path overhead.
@@ -37,6 +43,7 @@ type ProviderOptions struct {
 type DirEntry struct {
 	// Name is one entry name relative to target directory (without path separators).
 	Name string `json:"name" yaml:"name"`
+
 	// IsDir reports whether entry path is a directory.
 	IsDir bool `json:"is_dir,omitempty" yaml:"is_dir,omitempty"`
 }
@@ -102,6 +109,14 @@ func NewProvider(rootDir string, opts ProviderOptions) (*Provider, error) {
 
 	opts.MatcherOptions.applyDefaults()
 
+	if !opts.MatcherOptions.DefaultAction.valid() {
+		return nil, fmt.Errorf(
+			"%w: unsupported default action %d",
+			ErrInvalidMatcherOptions,
+			opts.MatcherOptions.DefaultAction,
+		)
+	}
+
 	opts.ParseOptions.applyDefaults()
 
 	if err := opts.ParseOptions.validate(); err != nil {
@@ -152,6 +167,11 @@ func (p *Provider) Decide(relPath string, isDir bool) (MatchResult, error) {
 		return MatchResult{}, err
 	}
 
+	matchPath := normalized
+	if p.matcherOptions.CaseInsensitive {
+		matchPath = asciiLower(normalized)
+	}
+
 	res := MatchResult{
 		Included:  p.defaultIncluded,
 		Matched:   false,
@@ -159,14 +179,14 @@ func (p *Provider) Decide(relPath string, isDir bool) (MatchResult, error) {
 	}
 
 	if p.baseMatcher != nil {
-		baseRes := p.baseMatcher.decideNormalized(normalized, isDir)
+		baseRes := p.baseMatcher.decideFolded(matchPath, isDir)
 		if baseRes.Matched {
 			res = baseRes
 		}
 	}
 
-	relDir := pathDir(normalized, isDir)
-	if err := p.applyDirMatcherDecision("", normalized, isDir, &res); err != nil {
+	relDir := pathDir(normalized)
+	if err := p.applyDirMatcherDecision("", normalized, matchPath, isDir, &res); err != nil {
 		return MatchResult{}, err
 	}
 
@@ -176,12 +196,12 @@ func (p *Provider) Decide(relPath string, isDir bool) (MatchResult, error) {
 				continue
 			}
 
-			if err := p.applyDirMatcherDecision(relDir[:i], normalized, isDir, &res); err != nil {
+			if err := p.applyDirMatcherDecision(relDir[:i], normalized, matchPath, isDir, &res); err != nil {
 				return MatchResult{}, err
 			}
 		}
 
-		if err := p.applyDirMatcherDecision(relDir, normalized, isDir, &res); err != nil {
+		if err := p.applyDirMatcherDecision(relDir, normalized, matchPath, isDir, &res); err != nil {
 			return MatchResult{}, err
 		}
 	}
@@ -202,6 +222,25 @@ func (p *Provider) DecideInDir(relDir string, entries []DirEntry) ([]MatchResult
 		return nil, err
 	}
 
+	entryNames := make([]string, len(entries))
+	for i := range entries {
+		entryName, err := cleanEntryName(entries[i].Name)
+		if err != nil {
+			return nil, fmt.Errorf("entry %d (%q): %w", i, entries[i].Name, err)
+		}
+
+		entryNames[i] = entryName
+	}
+
+	if len(entries) == 0 {
+		return []MatchResult{}, nil
+	}
+
+	matchDir := normalizedDir
+	if p.matcherOptions.CaseInsensitive {
+		matchDir = asciiLower(normalizedDir)
+	}
+
 	dirMatchers, err := p.prepareProviderDirMatchers(normalizedDir)
 	if err != nil {
 		return nil, err
@@ -209,14 +248,18 @@ func (p *Provider) DecideInDir(relDir string, entries []DirEntry) ([]MatchResult
 
 	results := make([]MatchResult, len(entries))
 	for i := range entries {
-		entryName, err := cleanEntryName(entries[i].Name)
-		if err != nil {
-			return nil, fmt.Errorf("entry %d (%q): %w", i, entries[i].Name, err)
-		}
+		entryName := entryNames[i]
 
 		fullPath := entryName
+		matchPath := entryName
+
 		if normalizedDir != "" {
 			fullPath = normalizedDir + "/" + entryName
+			matchPath = matchDir + "/" + entryName
+		}
+
+		if p.matcherOptions.CaseInsensitive {
+			matchPath = asciiLower(matchPath)
 		}
 
 		res := MatchResult{
@@ -226,13 +269,13 @@ func (p *Provider) DecideInDir(relDir string, entries []DirEntry) ([]MatchResult
 		}
 
 		if p.baseMatcher != nil {
-			baseRes := p.baseMatcher.decideNormalized(fullPath, entries[i].IsDir)
+			baseRes := p.baseMatcher.decideFolded(matchPath, entries[i].IsDir)
 			if baseRes.Matched {
 				res = baseRes
 			}
 		}
 
-		p.applyPreparedDirMatchers(dirMatchers, fullPath, entries[i].IsDir, &res)
+		p.applyPreparedDirMatchers(dirMatchers, fullPath, matchPath, entries[i].IsDir, &res)
 
 		results[i] = res
 	}
@@ -333,16 +376,18 @@ func (p *Provider) loadAndCompileDirMatcher(relDir string) (*Matcher, error) {
 		fullDir := filepath.Join(p.root, filepath.FromSlash(relDir))
 		rulesPath := filepath.Join(fullDir, p.rulesFileName)
 
-		content, err := os.ReadFile(rulesPath)
+		file, err := os.Open(rulesPath)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if errors.Is(err, fs.ErrNotExist) {
 				return nil, nil
 			}
 
 			return nil, fmt.Errorf("read %s: %w", rulesPath, err)
 		}
 
-		rules, err := ParseRules(bytes.NewReader(content), p.parseOptions)
+		rules, err := ParseRules(file, p.parseOptions)
+		_ = file.Close()
+
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", rulesPath, err)
 		}
@@ -364,12 +409,14 @@ func (p *Provider) loadAndCompileDirMatcher(relDir string) (*Matcher, error) {
 		return nil, nil
 	}
 
-	content, err := os.ReadFile(rulesPath)
+	file, err := os.Open(rulesPath)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", rulesPath, err)
 	}
 
-	rules, err := ParseRules(bytes.NewReader(content), p.parseOptions)
+	defer func() { _ = file.Close() }()
+
+	rules, err := ParseRules(file, p.parseOptions)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", rulesPath, err)
 	}
@@ -463,7 +510,13 @@ func (p *Provider) prepareProviderDirMatchers(relDir string) ([]providerDirMatch
 }
 
 // applyDirMatcherDecision evaluates one directory-level matcher and updates final result.
-func (p *Provider) applyDirMatcherDecision(rel string, normalized string, isDir bool, res *MatchResult) error {
+func (p *Provider) applyDirMatcherDecision(
+	rel string,
+	normalized string,
+	matchPath string,
+	isDir bool,
+	res *MatchResult,
+) error {
 	matcher, err := p.loadDirMatcher(rel)
 	if err != nil {
 		return err
@@ -473,7 +526,8 @@ func (p *Provider) applyDirMatcherDecision(rel string, normalized string, isDir 
 		return nil
 	}
 
-	candidate := normalized
+	candidate := matchPath
+
 	if rel != "" {
 		// Rules from "dir/.pathrules" apply to paths under that directory, not to the
 		// directory path itself when it is being evaluated as a directory entry.
@@ -481,7 +535,7 @@ func (p *Provider) applyDirMatcherDecision(rel string, normalized string, isDir 
 			return nil
 		}
 
-		prefix := rel + "/"
+		prefix := matchPath[:len(rel)] + "/"
 		if !strings.HasPrefix(candidate, prefix) {
 			return nil
 		}
@@ -489,7 +543,7 @@ func (p *Provider) applyDirMatcherDecision(rel string, normalized string, isDir 
 		candidate = candidate[len(prefix):]
 	}
 
-	decision := matcher.decideNormalized(candidate, isDir)
+	decision := matcher.decideFolded(candidate, isDir)
 	if !decision.Matched {
 		return nil
 	}
@@ -505,11 +559,13 @@ func (p *Provider) applyDirMatcherDecision(rel string, normalized string, isDir 
 func (p *Provider) applyPreparedDirMatchers(
 	matchers []providerDirMatcher,
 	normalized string,
+	matchPath string,
 	isDir bool,
 	res *MatchResult,
 ) {
 	for i := range matchers {
-		candidate := normalized
+		candidate := matchPath
+
 		if matchers[i].prefix != "" {
 			// Rules from "dir/.pathrules" apply to paths under that directory, not to the
 			// directory path itself when it is being evaluated as a directory entry.
@@ -517,7 +573,7 @@ func (p *Provider) applyPreparedDirMatchers(
 				continue
 			}
 
-			prefix := matchers[i].prefix + "/"
+			prefix := matchPath[:len(matchers[i].prefix)] + "/"
 			if !strings.HasPrefix(candidate, prefix) {
 				continue
 			}
@@ -525,7 +581,7 @@ func (p *Provider) applyPreparedDirMatchers(
 			candidate = candidate[len(prefix):]
 		}
 
-		decision := matchers[i].matcher.decideNormalized(candidate, isDir)
+		decision := matchers[i].matcher.decideFolded(candidate, isDir)
 		if !decision.Matched {
 			continue
 		}
@@ -551,17 +607,17 @@ func unwrapCachedDirMatcher(entry *cachedDirMatcher) (*Matcher, error) {
 
 // cleanRulesFileName validates and normalizes provider rules file name.
 func cleanRulesFileName(raw string) (string, error) {
-	name := strings.TrimSpace(raw)
+	name := raw
 	if name == "" {
 		name = defaultRulesFileName
 	}
 
-	if filepath.IsAbs(name) {
+	if !utf8.ValidString(name) || strings.IndexByte(name, 0) >= 0 || filepath.IsAbs(name) ||
+		strings.ContainsAny(name, `/\\:`) {
 		return "", ErrInvalidRulesFileName
 	}
 
-	name = filepath.ToSlash(name)
-	if strings.Contains(name, "/") || name == "." || name == ".." {
+	if name == "." || name == ".." {
 		return "", ErrInvalidRulesFileName
 	}
 
@@ -570,36 +626,24 @@ func cleanRulesFileName(raw string) (string, error) {
 
 // cleanRelDir normalizes and validates provider-relative directory path.
 func cleanRelDir(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "." {
+	if raw == "" || raw == "." {
 		return "", nil
 	}
 
-	return cleanRelPath(trimmed)
+	return cleanRelPath(raw)
 }
 
 // cleanEntryName normalizes and validates one directory entry name.
 func cleanEntryName(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if raw == "" || !utf8.ValidString(raw) || strings.IndexByte(raw, 0) >= 0 {
 		return "", ErrInvalidEntryName
 	}
 
-	if filepath.IsAbs(trimmed) {
+	if filepath.IsAbs(raw) || strings.ContainsAny(raw, `/\\:`) || raw == "." || raw == ".." {
 		return "", ErrInvalidEntryName
 	}
 
-	path := filepath.ToSlash(trimmed)
-	if strings.Contains(path, "/") {
-		return "", ErrInvalidEntryName
-	}
-
-	path = normalizePath(path)
-	if path == "" || strings.Contains(path, "/") || path == "." || path == ".." {
-		return "", ErrInvalidEntryName
-	}
-
-	return path, nil
+	return raw, nil
 }
 
 // resolvePathOrAbs resolves symlinks/junctions and falls back to absolute path for non-link paths.
@@ -641,54 +685,19 @@ func isPathWithinRoot(root string, target string) bool {
 
 // cleanRelPath normalizes and validates one provider-relative path.
 func cleanRelPath(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if raw == "" || !utf8.ValidString(raw) || strings.IndexByte(raw, 0) >= 0 || !fs.ValidPath(raw) || raw == "." {
 		return "", ErrPathOutsideRoot
 	}
 
-	if filepath.IsAbs(trimmed) {
+	if strings.ContainsAny(raw, `\\:`) {
 		return "", ErrPathOutsideRoot
 	}
 
-	path := filepath.ToSlash(trimmed)
-	if strings.HasPrefix(path, "/") {
-		return "", ErrPathOutsideRoot
-	}
-
-	path = strings.TrimPrefix(path, "./")
-	path = strings.TrimPrefix(path, "/")
-
-	if path == "" {
-		return "", ErrPathOutsideRoot
-	}
-
-	if path == "." || path == ".." || strings.HasPrefix(path, "../") {
-		return "", ErrPathOutsideRoot
-	}
-
-	path = strings.ReplaceAll(path, "/./", "/")
-	if after, ok := strings.CutPrefix(path, "./"); ok {
-		path = after
-	}
-
-	if strings.Contains(path, "/../") || strings.HasSuffix(path, "/..") {
-		return "", ErrPathOutsideRoot
-	}
-
-	path = normalizePath(path)
-	if path == "" {
-		return "", ErrPathOutsideRoot
-	}
-
-	return path, nil
+	return raw, nil
 }
 
 // pathDir returns slash-separated directory part for a relative path.
-func pathDir(relPath string, isDir bool) string {
-	if isDir {
-		return relPath
-	}
-
+func pathDir(relPath string) string {
 	if i := strings.LastIndexByte(relPath, '/'); i >= 0 {
 		return relPath[:i]
 	}
