@@ -14,13 +14,16 @@ FUZZ_TIME       ?= 20s
 .PHONY: check-fast check ci
 
 check-fast: markdown-lint verify tidy vet align-fix lint-fix test
-check: check-fast test-race vulncheck fuzz
-ci: download tools-ci verify tidy-check vulncheck vet align lint test
+check: check-fast test-386 test-race vulncheck fuzz
+ci: download tools-ci verify tidy-check vulncheck vet align lint test test-386
 
 .PHONY: test test-race
 
 test:
 	$(GO) test ./...
+
+test-386:
+	GOARCH=386 $(GO) test -count=1 ./...
 
 test-race:
 	$(GO) test -race ./...
