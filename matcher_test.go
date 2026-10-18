@@ -325,21 +325,41 @@ func TestMatcherRejectsInvalidPathsAndOptions(t *testing.T) {
 	for _, candidate := range []string{
 		"", ".", "..", "/a", "a/", "./a", "a//b", "a/../b", "a/.", "a\x00b", string([]byte{0xff}),
 	} {
-		if _, err := matcher.Decide(candidate, false); !errors.Is(err, ErrInvalidPath) {
+		if result, err := matcher.Decide(
+			candidate,
+			false,
+		); !errors.Is(err, ErrInvalidPath) ||
+			result != (MatchResult{}) {
 			t.Errorf("Decide(%q) error=%v, want ErrInvalidPath", candidate, err)
 		}
 	}
 
-	if included, err := matcher.Included("", false); included || !errors.Is(err, ErrInvalidPath) {
+	if included, err := matcher.Included("", false); included ||
+		!errors.Is(err, ErrInvalidPath) {
 		t.Errorf("Included(empty)=(%v, %v), want false and ErrInvalidPath", included, err)
 	}
 
-	valid := newTestMatcher(t, []Rule{{Action: ActionExclude, Pattern: `a\\b`}}, MatcherOptions{})
+	valid := newTestMatcher(
+		t, []Rule{{Action: ActionExclude, Pattern: `a\\b`}}, MatcherOptions{},
+	)
 	assertMatch(t, valid, `a\b`, false, true)
 	assertMatch(t, valid, "C:/foo", false, false)
 
-	if _, err := NewMatcher(nil, MatcherOptions{DefaultAction: Action(99)}); !errors.Is(err, ErrInvalidMatcherOptions) {
+	if _, err := NewMatcher(
+		nil,
+		MatcherOptions{DefaultAction: Action(99)},
+	); !errors.Is(err, ErrInvalidMatcherOptions) {
 		t.Fatalf("invalid default action error=%v, want ErrInvalidMatcherOptions", err)
+	}
+
+	if _, err := NewMatcher(
+		[]Rule{{Pattern: "x", Action: ActionUnknown}},
+		MatcherOptions{},
+	); !errors.Is(
+		err,
+		ErrInvalidRule,
+	) {
+		t.Fatalf("unknown rule action error=%v, want ErrInvalidRule", err)
 	}
 
 	if _, err := NewMatcher(nil, MatcherOptions{}); err != nil {
@@ -351,7 +371,9 @@ func TestMatcherRejectsInvalidPathsAndOptions(t *testing.T) {
 func TestMatcherPreservesPatternWhitespace(t *testing.T) {
 	t.Parallel()
 
-	matcher := newTestMatcher(t, []Rule{{Action: ActionExclude, Pattern: "foo "}}, MatcherOptions{})
+	matcher := newTestMatcher(
+		t, []Rule{{Action: ActionExclude, Pattern: "foo "}}, MatcherOptions{},
+	)
 	assertMatch(t, matcher, "foo ", false, true)
 	assertMatch(t, matcher, "foo", false, false)
 
@@ -378,18 +400,65 @@ func TestMatcherLiteralRuleIndexAndLongInputs(t *testing.T) {
 	matcher := newTestMatcher(t, rules, MatcherOptions{DefaultAction: ActionExclude})
 	result := assertMatch(t, matcher, "keep.tmp", false, true)
 
-	if result.RuleIndex != 2 || result.Included {
+	if result.RuleIndex != 2 ||
+		result.Included() ||
+		result.Source != SourceMatcher ||
+		result.RulesFile != "" {
 		t.Fatalf("decision=%+v, want last matching rule index 2 and exclude", result)
 	}
 
 	result = assertMatch(t, matcher, "other.tmp", false, true)
-	if result.RuleIndex != 1 || !result.Included {
+	if result.RuleIndex != 1 || !result.Included() {
 		t.Fatalf("decision=%+v, want rule index 1 and include", result)
 	}
 
 	longName := strings.Repeat("a", 20_000) + ".bin"
-	longMatcher := newTestMatcher(t, []Rule{{Action: ActionExclude, Pattern: longName}}, MatcherOptions{})
+	longMatcher := newTestMatcher(
+		t, []Rule{{Action: ActionExclude, Pattern: longName}}, MatcherOptions{},
+	)
 	assertMatch(t, longMatcher, longName, false, true)
+}
+
+// TestMatcherDefaultActionProvenance verifies defaults and caller slice isolation.
+func TestMatcherDefaultActionProvenance(t *testing.T) {
+	t.Parallel()
+
+	for _, action := range []Action{ActionInclude, ActionExclude} {
+		matcher := newTestMatcher(
+			t,
+			[]Rule{{
+				Action:  ActionInclude,
+				Pattern: "only",
+			}},
+			MatcherOptions{
+				DefaultAction: action,
+			},
+		)
+
+		result, err := matcher.Decide("missing", false)
+		if err != nil || result.Action != action || result.Source != SourceNone ||
+			result.RuleIndex != -1 || result.RulesFile != "" || result.Matched() {
+			t.Fatalf("default Action(%s) decision=(%+v, %v)", action, result, err)
+		}
+
+		if result.Included() != (action == ActionInclude) || result.Excluded() != (action == ActionExclude) {
+			t.Fatalf(
+				"default Action(%s) predicates: included=%v excluded=%v",
+				action,
+				result.Included(),
+				result.Excluded(),
+			)
+		}
+	}
+
+	rules := []Rule{{Action: ActionInclude, Pattern: "original"}}
+	matcher := newTestMatcher(t, rules, MatcherOptions{DefaultAction: ActionExclude})
+	rules[0] = Rule{Action: ActionExclude, Pattern: "changed"}
+	result := assertMatch(t, matcher, "original", false, true)
+
+	if result.Action != ActionInclude || result.RuleIndex != 0 || result.Source != SourceMatcher {
+		t.Fatalf("compiled matcher retained mutated rules: %+v", result)
+	}
 }
 
 // TestMatcherResourceLimits verifies compiled rule and pattern caps.
@@ -432,8 +501,8 @@ func assertMatch(t *testing.T, matcher *Matcher, candidate string, isDir bool, m
 		t.Fatalf("Decide(%q, %v): %v", candidate, isDir, err)
 	}
 
-	if result.Matched != matched {
-		t.Fatalf("Decide(%q, %v).Matched=%v, want %v", candidate, isDir, result.Matched, matched)
+	if result.Matched() != matched {
+		t.Fatalf("Decide(%q, %v).Matched=%v, want %v", candidate, isDir, result.Matched(), matched)
 	}
 
 	return result

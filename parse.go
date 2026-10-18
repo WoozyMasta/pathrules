@@ -162,6 +162,80 @@ func ParseRulesString(src string, opts ParseOptions) ([]Rule, error) {
 	return ParseRules(strings.NewReader(src), opts)
 }
 
+// ParseRulesLines parses a structured source where each element is one physical rule line.
+func ParseRulesLines(lines []string, opts ParseOptions) ([]Rule, error) {
+	opts.applyDefaults()
+
+	if err := opts.validate(); err != nil {
+		return nil, err
+	}
+
+	rules := make([]Rule, 0, min(len(lines), 16))
+	totalBytes := 0
+
+	for i, line := range lines {
+		lineNumber := i + 1
+		if len(line) > maxRuleLineBytes {
+			return nil, fmt.Errorf(
+				"line %d: %w: line exceeds %d bytes",
+				lineNumber,
+				ErrLimitExceeded,
+				maxRuleLineBytes,
+			)
+		}
+
+		if i > 0 {
+			if totalBytes == maxRulesSourceBytes {
+				return nil, fmt.Errorf(
+					"line %d: %w: rules source exceeds %d bytes",
+					lineNumber,
+					ErrLimitExceeded,
+					maxRulesSourceBytes,
+				)
+			}
+
+			totalBytes++
+		}
+
+		if len(line) > maxRulesSourceBytes-totalBytes {
+			return nil, fmt.Errorf(
+				"line %d: %w: rules source exceeds %d bytes",
+				lineNumber,
+				ErrLimitExceeded,
+				maxRulesSourceBytes,
+			)
+		}
+
+		totalBytes += len(line)
+		if strings.ContainsAny(line, "\r\n") {
+			return nil, fmt.Errorf(
+				"line %d: %w: structured rule line contains CR or LF",
+				lineNumber, ErrInvalidRule,
+			)
+		}
+
+		rule, keep, err := parseRuleLine(line, opts, i == 0, lineNumber)
+		if err != nil {
+			return nil, err
+		}
+
+		if !keep {
+			continue
+		}
+
+		if len(rules) == maxRules {
+			return nil, fmt.Errorf(
+				"line %d: %w: rules count exceeds %d",
+				lineNumber, ErrLimitExceeded, maxRules,
+			)
+		}
+
+		rules = append(rules, rule)
+	}
+
+	return rules, nil
+}
+
 // parseRuleLine applies validated line-syntax options to one physical source line.
 func parseRuleLine(raw string, opts ParseOptions, firstLine bool, lineNumber int) (Rule, bool, error) {
 	if len(raw) > maxRuleLineBytes {

@@ -9,18 +9,19 @@ The package is intentionally generic and can be used for ignore workflows, allow
 compression selection, conversion selection, and other path-based pipelines.
 
 Basic flow:
-  - parse rules from text (`ParseRules`)
-  - optionally load rules from file (`LoadRulesFile`)
+  - parse rules from streams, strings, structured lines or files
+    (`ParseRules`, `ParseRulesString`, `ParseRulesLines`, `LoadRulesFile`, `LoadRulesFiles`)
   - customize parsing (`ParseOptions`):
     plain/negated actions, comment and negation prefixes, negation disabling, trailing-space handling
   - optionally enable brace alternation patterns like "*.{md,txt}"
     (`MatcherOptions.EnableBraceExpansion`, disabled by default)
   - backslash escapes the next code point in patterns, including metacharacters
     (always enabled and independent of brace expansion)
-  - optionally build extension-based include rules (`ParseExtensions`)
+  - quote literal patterns (`QuotePattern`) or build extension rules (`ExtensionRules`)
   - compile matcher (`NewMatcher`)
   - ask for a decision (`Decide` / `Included` / `Excluded`),
-    which validates and may reject non-canonical candidate paths
+    which validates and may reject non-canonical candidate paths;
+    `MatchResult` reports action and winning-rule provenance
 
 For hierarchical rule files, use `Provider`:
   - create provider with root directory and rules file name

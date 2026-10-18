@@ -76,7 +76,7 @@ func TestProviderCaseInsensitiveMatchingAcrossDirectoryLayers(t *testing.T) {
 		{Name: "a.tmp"},
 		{Name: "keep.tmp"},
 	})
-	if err != nil || len(results) != 2 || results[0].Included || !results[1].Included {
+	if err != nil || len(results) != 2 || results[0].Included() || !results[1].Included() {
 		t.Fatalf("DecideInDir results=%+v err=%v", results, err)
 	}
 }
@@ -95,8 +95,82 @@ func TestProviderDirectoryDecisionSkipsItsOwnRules(t *testing.T) {
 	}
 
 	result, err := provider.Decide("sub", true)
-	if err != nil || result.Matched || !result.Included {
+	if err != nil || result.Matched() || !result.Included() {
 		t.Fatalf("Decide(sub, true)=(%+v, %v), want default include without loading sub rules", result, err)
+	}
+}
+
+// TestProviderDecisionProvenance verifies source metadata across provider layers.
+func TestProviderDecisionProvenance(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeRulesFile(t, filepath.Join(root, ".rules"), "*.tmp\n")
+	writeRulesFile(t, filepath.Join(root, "sub", ".rules"), "!keep.tmp\n")
+
+	provider, err := NewProvider(
+		root,
+		ProviderOptions{
+			RulesFileName: ".rules",
+			BaseRules:     []Rule{{Action: ActionInclude, Pattern: "*.base"}},
+			ParseOptions: ParseOptions{
+				NegatedAction: ActionInclude,
+			},
+			MatcherOptions: MatcherOptions{DefaultAction: ActionExclude},
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+
+	tests := []struct {
+		path      string
+		action    Action
+		source    RuleSource
+		ruleIndex int
+		rulesFile string
+	}{
+		{path: "root.tmp", action: ActionExclude, source: SourceFile, ruleIndex: 0, rulesFile: ".rules"},
+		{path: "asset.base", action: ActionInclude, source: SourceBase, ruleIndex: 0, rulesFile: ""},
+		{path: "sub/keep.tmp", action: ActionInclude, source: SourceFile, ruleIndex: 0, rulesFile: "sub/.rules"},
+		{path: "sub/other.tmp", action: ActionExclude, source: SourceFile, ruleIndex: 0, rulesFile: ".rules"},
+		{path: "none.bin", action: ActionExclude, source: SourceNone, ruleIndex: -1, rulesFile: ""},
+	}
+	for _, test := range tests {
+		result, err := provider.Decide(test.path, false)
+		if err != nil {
+			t.Fatalf("Decide(%q): %v", test.path, err)
+		}
+
+		if result.Action != test.action || result.Source != test.source ||
+			result.RuleIndex != test.ruleIndex || result.RulesFile != test.rulesFile {
+			t.Errorf(
+				"Decide(%q)=%+v, want action=%s source=%s rule=%d file=%q",
+				test.path,
+				result,
+				test.action,
+				test.source,
+				test.ruleIndex,
+				test.rulesFile,
+			)
+		}
+	}
+
+	entries := []DirEntry{{Name: "keep.tmp"}, {Name: "other.tmp"}, {Name: "none.bin"}}
+
+	results, err := provider.DecideInDir("sub", entries)
+	if err != nil {
+		t.Fatalf("DecideInDir: %v", err)
+	}
+
+	for i := range entries {
+		want, err := provider.Decide("sub/"+entries[i].Name, entries[i].IsDir)
+		if err != nil || results[i] != want {
+			t.Errorf(
+				"DecideInDir result[%d]=%+v, want Decide result %+v (err=%v)",
+				i, results[i], want, err,
+			)
+		}
 	}
 }
 
@@ -145,6 +219,20 @@ func TestProviderParseOptionsPropagation(t *testing.T) {
 				t.Fatalf("Included(sub/a.bak)=%v err=%v, want excluded", included, err)
 			}
 		})
+	}
+}
+
+// TestProviderValidatesOptionsWithoutBaseRules verifies constructor option checks are unconditional.
+func TestProviderValidatesOptionsWithoutBaseRules(t *testing.T) {
+	t.Parallel()
+
+	for _, options := range []ProviderOptions{
+		{ParseOptions: ParseOptions{CommentPrefix: "#", NegationPrefix: "#!"}},
+		{MatcherOptions: MatcherOptions{DefaultAction: Action(99)}},
+	} {
+		if _, err := NewProvider(t.TempDir(), options); err == nil {
+			t.Errorf("NewProvider(%+v) succeeded, want invalid options error", options)
+		}
 	}
 }
 
@@ -311,7 +399,7 @@ func TestProviderWithoutBaseRules(t *testing.T) {
 		t.Fatalf("DecideInDir: %v", err)
 	}
 
-	if results[0].Included || !results[1].Included {
+	if results[0].Included() || !results[1].Included() {
 		t.Fatalf("unexpected DecideInDir results without base rules: %+v", results)
 	}
 }
@@ -424,11 +512,11 @@ func TestProviderDecideInDir(t *testing.T) {
 		t.Fatalf("len(results)=%d, want 2", len(results))
 	}
 
-	if !results[0].Included {
+	if !results[0].Included() {
 		t.Fatalf("textures/a.tmp must be included by local override")
 	}
 
-	if !results[1].Included {
+	if !results[1].Included() {
 		t.Fatalf("textures/b.txt must stay included by default")
 	}
 }

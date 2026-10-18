@@ -176,6 +176,11 @@ func BenchmarkMatcherDecideBraceExpansion(b *testing.B) {
 func BenchmarkNewMatcherRuleStyles(b *testing.B) {
 	const styleRuleCount = 100
 
+	extensionRules, err := ExtensionRules(buildExtensionNames(styleRuleCount), ActionInclude)
+	if err != nil {
+		b.Fatal(err)
+	}
+
 	variants := []struct {
 		name  string
 		rules []Rule
@@ -183,7 +188,7 @@ func BenchmarkNewMatcherRuleStyles(b *testing.B) {
 		{"exact", buildExactRules(styleRuleCount)},
 		{"glob", buildGlobRules(styleRuleCount)},
 		{"regexp_heavy", buildRegexpHeavyRules(styleRuleCount)},
-		{"extension_list", ParseExtensions(buildExtensionNames(styleRuleCount))},
+		{"extension_list", extensionRules},
 	}
 
 	for _, v := range variants {
@@ -334,7 +339,7 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 		included := 0
 
 		for j := range results {
-			if results[j].Included {
+			if results[j].Included() {
 				included++
 			}
 		}
@@ -379,7 +384,7 @@ func BenchmarkProviderDecideInDirLoop(b *testing.B) {
 				b.Fatal(err)
 			}
 
-			if res.Included {
+			if res.Included() {
 				included++
 			}
 		}
@@ -579,8 +584,8 @@ func buildRegexpHeavyRules(ruleCount int) []Rule {
 	return rules
 }
 
-// buildBraceRules builds ruleCount rules, each carrying a 3-alternative
-// brace group, for EnableBraceExpansion benchmarks.
+// buildBraceRules builds ruleCount rules, each carrying a 3-alternative brace group,
+// for EnableBraceExpansion benchmarks.
 func buildBraceRules(ruleCount int) []Rule {
 	rules := make([]Rule, ruleCount)
 	for i := range rules {
@@ -602,8 +607,7 @@ func buildExtensionNames(count int) []string {
 
 // buildPositionalDecideRules builds ruleCount exact-match filler rules
 // plus three distinct target rules at the first, middle, and last index,
-// so Decide benchmarks can isolate the cost of matching near either end
-// of the compiled rule slice.
+// so Decide benchmarks can isolate the cost of matching near either end of the compiled rule slice.
 func buildPositionalDecideRules(ruleCount int) []Rule {
 	rules := make([]Rule, ruleCount)
 	for i := range rules {
@@ -718,12 +722,20 @@ func prepareProviderBenchTree(b *testing.B, root string) {
 	}
 
 	rootRules := "*.tmp\nbuild_*/\nassets/group_007/**\n!assets/group_007/keep_*.paa\n"
-	if err := os.WriteFile(filepath.Join(root, ".pboignore"), []byte(rootRules), 0o600); err != nil {
+	if err := os.WriteFile(
+		filepath.Join(root, ".pboignore"),
+		[]byte(rootRules),
+		0o600,
+	); err != nil {
 		b.Fatal(err)
 	}
 
 	scriptsRules := "!module_010/*.c\nmodule_010/private/**\n"
-	if err := os.WriteFile(filepath.Join(root, "scripts", ".pboignore"), []byte(scriptsRules), 0o600); err != nil {
+	if err := os.WriteFile(
+		filepath.Join(root, "scripts", ".pboignore"),
+		[]byte(scriptsRules),
+		0o600,
+	); err != nil {
 		b.Fatal(err)
 	}
 

@@ -60,6 +60,7 @@ Other `ParseOptions` fields: `DisableNegation`
 (treat `!` as a literal character instead of a prefix),
 `CommentPrefix`/`NegationPrefix` (custom tokens instead of `#`/`!`),
 `KeepTrailingSpaces` (skip trailing-space trimming).
+Use `ParseRulesLines` when rules are already split into lines.
 
 ## Brace Alternation
 
@@ -117,6 +118,7 @@ from `Decide`, `Included` and `Excluded`.
 `MatcherOptions.CaseInsensitive` folds only ASCII letters.
 It is false by default on every platform;
 non-ASCII case variants remain distinct.
+Use `QuotePattern` to create a literal `Rule.Pattern`.
 
 ## Recursive Provider
 
@@ -159,7 +161,10 @@ For workflows that configure only file extensions:
 ```go
 exts := []string{"rvmat", ".paa", "*.ogg"}
 
-rules := pathrules.ParseExtensions(exts)
+rules, err := pathrules.ExtensionRules(exts, pathrules.ActionInclude)
+if err != nil {
+    panic(err)
+}
 // []Rule{
 //   {Action: ActionInclude, Pattern: "*.rvmat"},
 //   {Action: ActionInclude, Pattern: "*.paa"},

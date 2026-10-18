@@ -66,7 +66,7 @@ func (m *Matcher) Included(path string, isDir bool) (bool, error) {
 		return false, err
 	}
 
-	return decision.Included, nil
+	return decision.Included(), nil
 }
 
 // Excluded reports whether path is excluded by decision policy.
@@ -76,7 +76,7 @@ func (m *Matcher) Excluded(path string, isDir bool) (bool, error) {
 		return false, err
 	}
 
-	return !decision.Included, nil
+	return decision.Excluded(), nil
 }
 
 // decideValidated evaluates a candidate validated by the public boundary or Provider.
@@ -91,9 +91,9 @@ func (m *Matcher) decideValidated(candidate string, isDir bool) MatchResult {
 // decideFolded evaluates a validated candidate that has already been ASCII-folded when needed.
 func (m *Matcher) decideFolded(candidate string, isDir bool) MatchResult {
 	res := MatchResult{
-		Included:  m.defaultAction == ActionInclude,
-		Matched:   false,
 		RuleIndex: -1,
+		Action:    m.defaultAction,
+		Source:    SourceNone,
 	}
 
 	// Scan backward: the first hit found this way is the highest-index match,
@@ -104,9 +104,9 @@ func (m *Matcher) decideFolded(candidate string, isDir bool) MatchResult {
 			continue
 		}
 
-		res.Matched = true
 		res.RuleIndex = i
-		res.Included = v.action == ActionInclude
+		res.Action = v.action
+		res.Source = SourceMatcher
 
 		break
 	}

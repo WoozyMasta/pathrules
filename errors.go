@@ -22,6 +22,8 @@ var (
 	ErrInvalidPath = errors.New("invalid path")
 	// ErrInvalidMatcherOptions indicates unsupported matcher configuration.
 	ErrInvalidMatcherOptions = errors.New("invalid matcher options")
+	// ErrInvalidProviderOptions indicates unsupported Provider configuration.
+	ErrInvalidProviderOptions = errors.New("invalid provider options")
 	// ErrLimitExceeded indicates that a fixed parser or compiler resource limit was exceeded.
 	ErrLimitExceeded = errors.New("limit exceeded")
 	// ErrNilProvider indicates a nil Provider receiver.

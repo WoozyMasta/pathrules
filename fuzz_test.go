@@ -164,11 +164,11 @@ func FuzzMatcherDecide(f *testing.F) {
 			t.Fatalf("RuleIndex=%d, want >= -1", res.RuleIndex)
 		}
 
-		if !res.Matched && res.RuleIndex != -1 {
+		if !res.Matched() && res.RuleIndex != -1 {
 			t.Fatalf("Matched=false but RuleIndex=%d, want -1", res.RuleIndex)
 		}
 
-		if res.Matched && (res.RuleIndex < 0 || res.RuleIndex >= len(rules)) {
+		if res.Matched() && (res.RuleIndex < 0 || res.RuleIndex >= len(rules)) {
 			t.Fatalf("Matched=true but RuleIndex=%d out of range [0,%d)", res.RuleIndex, len(rules))
 		}
 	})
@@ -272,7 +272,7 @@ func FuzzProviderDecide(f *testing.F) {
 			t.Fatalf("RuleIndex=%d, want >= -1", res.RuleIndex)
 		}
 
-		if !res.Matched && res.RuleIndex != -1 {
+		if !res.Matched() && res.RuleIndex != -1 {
 			t.Fatalf("Matched=false but RuleIndex=%d, want -1", res.RuleIndex)
 		}
 	})

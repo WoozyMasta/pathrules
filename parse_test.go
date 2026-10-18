@@ -7,6 +7,7 @@ package pathrules
 import (
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -187,6 +188,157 @@ func TestParseRulesLimits(t *testing.T) {
 
 	if _, err := ParseRulesString(comments+"#", ParseOptions{}); !errors.Is(err, ErrLimitExceeded) {
 		t.Fatalf("over source limit error=%v, want ErrLimitExceeded", err)
+	}
+}
+
+// TestParseRulesLinesParityAndStructuredOptions verifies line-list parity and source semantics.
+func TestParseRulesLinesParityAndStructuredOptions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		lines   []string
+		options ParseOptions
+	}{
+		{
+			name:  "defaults",
+			lines: []string{"# heading", "", "*.tmp", "!keep.tmp"},
+		},
+		{
+			name: "custom inverse options",
+			lines: []string{
+				"\uFEFF// heading", "", "plain", "!!!!double", `\#literal`, `\!literal`, " leading ", "tab\t ",
+			},
+			options: ParseOptions{
+				CommentPrefix:  "//",
+				NegationPrefix: "!!",
+				PlainAction:    ActionInclude,
+				NegatedAction:  ActionExclude,
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseRulesLines(test.lines, test.options)
+			if err != nil {
+				t.Fatalf("ParseRulesLines: %v", err)
+			}
+
+			want, err := ParseRulesString(strings.Join(test.lines, "\n"), test.options)
+			if err != nil {
+				t.Fatalf("ParseRulesString parity: %v", err)
+			}
+
+			if !slices.Equal(got, want) {
+				t.Fatalf("ParseRulesLines=%+v, want stream parity %+v", got, want)
+			}
+		})
+	}
+
+	kept, err := ParseRulesLines([]string{"name  "}, ParseOptions{KeepTrailingSpaces: true})
+	if err != nil || len(kept) != 1 || kept[0].Pattern != "name  " {
+		t.Fatalf("KeepTrailingSpaces lines=%+v err=%v", kept, err)
+	}
+}
+
+// TestParseRulesLinesRejectsInvalidSources verifies element validation and atomic errors.
+func TestParseRulesLinesRejectsInvalidSources(t *testing.T) {
+	t.Parallel()
+
+	if _, err := ParseRulesLines(
+		nil, ParseOptions{PlainAction: Action(99)},
+	); !errors.Is(err, ErrInvalidParseOptions) {
+		t.Fatalf("invalid options on empty list error=%v, want ErrInvalidParseOptions", err)
+	}
+
+	for _, test := range []struct {
+		lines []string
+		line  string
+	}{
+		{[]string{"# comment\ncontinued"}, "line 1"},
+		{[]string{"# comment\r\n"}, "line 1"},
+		{[]string{"", "# comment\r"}, "line 2"},
+		{[]string{"", "#\xff"}, "line 2"},
+		{[]string{"", "#\x00"}, "line 2"},
+		{[]string{"ok", "# skipped", "!"}, "line 3"},
+	} {
+		rules, err := ParseRulesLines(test.lines, ParseOptions{})
+		if !errors.Is(err, ErrInvalidRule) ||
+			len(rules) != 0 ||
+			!strings.Contains(err.Error(), test.line) {
+			t.Errorf(
+				"ParseRulesLines(%q)=(%+v, %v), want atomic line-numbered ErrInvalidRule",
+				test.lines, rules, err,
+			)
+		}
+	}
+
+	parsed, err := ParseRulesLines([]string{"foo["}, ParseOptions{})
+	if err != nil || len(parsed) != 1 {
+		t.Fatalf("malformed glob should remain line-valid: rules=%+v err=%v", parsed, err)
+	}
+
+	if _, err := NewMatcher(
+		parsed,
+		MatcherOptions{},
+	); !errors.Is(err, ErrInvalidPattern) ||
+		!strings.Contains(err.Error(), "rule 0") {
+		t.Fatalf("compile malformed glob error=%v, want rule-indexed ErrInvalidPattern", err)
+	}
+}
+
+// TestParseRulesLinesLimits verifies exact structured source, element and count limits.
+func TestParseRulesLinesLimits(t *testing.T) {
+	t.Parallel()
+
+	exactLine := "#" + strings.Repeat("x", maxRuleLineBytes-1)
+	if _, err := ParseRulesLines([]string{exactLine}, ParseOptions{}); err != nil {
+		t.Fatalf("exact element limit: %v", err)
+	}
+
+	if _, err := ParseRulesLines(
+		[]string{exactLine + "x"}, ParseOptions{},
+	); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("over element limit error=%v, want ErrLimitExceeded", err)
+	}
+
+	lines := make([]string, 64)
+	for i := range lines[:len(lines)-1] {
+		lines[i] = exactLine
+	}
+
+	remaining := maxRulesSourceBytes - (len(lines)-1)*maxRuleLineBytes - (len(lines) - 1)
+	lines[len(lines)-1] = "#" + strings.Repeat("x", remaining-1)
+
+	if _, err := ParseRulesLines(lines, ParseOptions{}); err != nil {
+		t.Fatalf("exact structured source limit: %v", err)
+	}
+
+	lines[len(lines)-1] += "x"
+	if _, err := ParseRulesLines(
+		lines, ParseOptions{},
+	); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("over structured source limit error=%v, want ErrLimitExceeded", err)
+	}
+
+	rules := make([]string, maxRules, maxRules+1)
+	for i := range rules {
+		rules[i] = "name"
+	}
+
+	if parsed, err := ParseRulesLines(
+		rules, ParseOptions{},
+	); err != nil || len(parsed) != maxRules {
+		t.Fatalf("exact rule limit: rules=%d err=%v", len(parsed), err)
+	}
+
+	rules = append(rules, "last")
+	if parsed, err := ParseRulesLines(
+		rules, ParseOptions{},
+	); !errors.Is(err, ErrLimitExceeded) || len(parsed) != 0 {
+		t.Fatalf("over rule limit: rules=%d err=%v, want atomic ErrLimitExceeded", len(parsed), err)
 	}
 }
 

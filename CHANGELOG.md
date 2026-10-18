@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning][].
 
 * Strict pattern validation, Unicode code-point wildcards,
   POSIX character classes, and bounded brace expansion.
+* Structured rule-line parsing, literal pattern quoting,
+  configurable extension rules, and action/source metadata on match results.
 
 ### Changed
 
@@ -29,6 +31,13 @@ and this project adheres to [Semantic Versioning][].
   `Included` and `Excluded` return validation errors.
 * Rules-file parsing preserves escapes and trailing tabs, bounds its input,
   and includes physical line numbers in malformed-line errors.
+* Action and rule-source values use strict lowercase text tokens
+  in JSON and text encoding.
+
+### Removed
+
+* `ParseExtensions` and `MergeRules`; use `ExtensionRules`
+  and standard slice concatenation instead.
 
 ## [0.3.0][] - 2026-08-07
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -66,8 +67,6 @@ type Provider struct {
 	mu sync.Mutex
 	// matcherOptions are shared compilation and decision options.
 	matcherOptions MatcherOptions
-	// defaultIncluded is fallback decision when no rule matched anywhere.
-	defaultIncluded bool
 	// enableSymlinkEscapeCheck enables resolved-path root boundary validation.
 	enableSymlinkEscapeCheck bool
 }
@@ -144,7 +143,6 @@ func NewProvider(rootDir string, opts ProviderOptions) (*Provider, error) {
 		matcherOptions:           opts.MatcherOptions,
 		parseOptions:             opts.ParseOptions,
 		baseMatcher:              baseMatcher,
-		defaultIncluded:          opts.MatcherOptions.DefaultAction == ActionInclude,
 		enableSymlinkEscapeCheck: opts.EnableSymlinkEscapeCheck,
 		cache:                    make(map[string]*cachedDirMatcher),
 	}, nil
@@ -173,14 +171,15 @@ func (p *Provider) Decide(relPath string, isDir bool) (MatchResult, error) {
 	}
 
 	res := MatchResult{
-		Included:  p.defaultIncluded,
-		Matched:   false,
 		RuleIndex: -1,
+		Action:    p.matcherOptions.DefaultAction,
+		Source:    SourceNone,
 	}
 
 	if p.baseMatcher != nil {
 		baseRes := p.baseMatcher.decideFolded(matchPath, isDir)
-		if baseRes.Matched {
+		if baseRes.Matched() {
+			baseRes.Source = SourceBase
 			res = baseRes
 		}
 	}
@@ -263,14 +262,15 @@ func (p *Provider) DecideInDir(relDir string, entries []DirEntry) ([]MatchResult
 		}
 
 		res := MatchResult{
-			Included:  p.defaultIncluded,
-			Matched:   false,
 			RuleIndex: -1,
+			Action:    p.matcherOptions.DefaultAction,
+			Source:    SourceNone,
 		}
 
 		if p.baseMatcher != nil {
 			baseRes := p.baseMatcher.decideFolded(matchPath, entries[i].IsDir)
-			if baseRes.Matched {
+			if baseRes.Matched() {
+				baseRes.Source = SourceBase
 				res = baseRes
 			}
 		}
@@ -290,17 +290,17 @@ func (p *Provider) Included(relPath string, isDir bool) (bool, error) {
 		return false, err
 	}
 
-	return res.Included, nil
+	return res.Included(), nil
 }
 
 // Excluded reports whether path is excluded by provider decision.
 func (p *Provider) Excluded(relPath string, isDir bool) (bool, error) {
-	included, err := p.Included(relPath, isDir)
+	res, err := p.Decide(relPath, isDir)
 	if err != nil {
 		return false, err
 	}
 
-	return !included, nil
+	return res.Excluded(), nil
 }
 
 // IncludedInDir reports include decisions for multiple entries from one directory.
@@ -312,7 +312,7 @@ func (p *Provider) IncludedInDir(relDir string, entries []DirEntry) ([]bool, err
 
 	included := make([]bool, len(results))
 	for i := range results {
-		included[i] = results[i].Included
+		included[i] = results[i].Included()
 	}
 
 	return included, nil
@@ -320,14 +320,14 @@ func (p *Provider) IncludedInDir(relDir string, entries []DirEntry) ([]bool, err
 
 // ExcludedInDir reports exclude decisions for multiple entries from one directory.
 func (p *Provider) ExcludedInDir(relDir string, entries []DirEntry) ([]bool, error) {
-	included, err := p.IncludedInDir(relDir, entries)
+	results, err := p.DecideInDir(relDir, entries)
 	if err != nil {
 		return nil, err
 	}
 
-	excluded := make([]bool, len(included))
-	for i := range included {
-		excluded[i] = !included[i]
+	excluded := make([]bool, len(results))
+	for i := range results {
+		excluded[i] = results[i].Excluded()
 	}
 
 	return excluded, nil
@@ -544,13 +544,13 @@ func (p *Provider) applyDirMatcherDecision(
 	}
 
 	decision := matcher.decideFolded(candidate, isDir)
-	if !decision.Matched {
+	if !decision.Matched() {
 		return nil
 	}
 
-	res.Included = decision.Included
-	res.Matched = true
-	res.RuleIndex = decision.RuleIndex
+	decision.Source = SourceFile
+	decision.RulesFile = rulesFileName(rel, p.rulesFileName)
+	*res = decision
 
 	return nil
 }
@@ -582,14 +582,23 @@ func (p *Provider) applyPreparedDirMatchers(
 		}
 
 		decision := matchers[i].matcher.decideFolded(candidate, isDir)
-		if !decision.Matched {
+		if !decision.Matched() {
 			continue
 		}
 
-		res.Included = decision.Included
-		res.Matched = true
-		res.RuleIndex = decision.RuleIndex
+		decision.Source = SourceFile
+		decision.RulesFile = rulesFileName(matchers[i].prefix, p.rulesFileName)
+		*res = decision
 	}
+}
+
+// rulesFileName returns the slash-separated provider-relative rules filename.
+func rulesFileName(directory string, fileName string) string {
+	if directory == "" {
+		return fileName
+	}
+
+	return path.Join(directory, fileName)
 }
 
 // unwrapCachedDirMatcher unwraps cached directory matcher entry.
