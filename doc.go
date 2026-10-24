@@ -9,25 +9,20 @@ The package is intentionally generic and can be used for ignore workflows, allow
 compression selection, conversion selection, and other path-based pipelines.
 
 Basic flow:
-  - parse rules from streams, strings, structured lines or files
-    (`ParseRules`, `ParseRulesString`, `ParseRulesLines`, `LoadRulesFile`, `LoadRulesFiles`)
-  - customize parsing (`ParseOptions`):
-    plain/negated actions, comment and negation prefixes, negation disabling, trailing-space handling
-  - optionally enable brace alternation patterns like "*.{md,txt}"
-    (`MatcherOptions.EnableBraceExpansion`, disabled by default)
-  - backslash escapes the next code point in patterns, including metacharacters
-    (always enabled and independent of brace expansion)
-  - quote literal patterns (`QuotePattern`) or build extension rules (`ExtensionRules`)
-  - compile matcher (`NewMatcher`)
-  - ask for a decision (`Decide` / `Included` / `Excluded`),
-    which validates and may reject non-canonical candidate paths;
-    `MatchResult` reports action and winning-rule provenance
 
-For hierarchical rule files, use `Provider`:
-  - create provider with root directory and rules file name
-  - evaluate paths relative to that root
-  - provider caches compiled directory matchers
-  - for one-directory batches use `DecideInDir` / `IncludedInDir`
-  - optional symlink/junction escape hardening: `EnableSymlinkEscapeCheck` (disabled by default)
+  - Parse rules from streams, strings, structured lines, or files with
+    [ParseRules], [ParseRulesString], [ParseRulesLines], [LoadRulesFile], or [LoadRulesFiles].
+  - Customize parsing with [ParseOptions].
+  - Optionally enable brace alternation patterns like `*.{md,txt}`
+    with [MatcherOptions.EnableBraceExpansion]; it is disabled by default.
+  - Backslash escapes the next code point in patterns, including metacharacters.
+  - Quote literal patterns with [QuotePattern] or build extension rules with [ExtensionRules].
+  - Compile a matcher with [NewMatcher].
+  - Get decisions with [Matcher.Decide], [Matcher.Included], or [Matchr.Excluded].
+    These methods validate candidate paths and may reject non-canonical paths.
+    [MatchResult] reports the action and winning-rule provenance.
+
+For hierarchical policies, [Provider] loads and caches parent-directory rules,
+then combines them with base and override rules.
 */
 package pathrules

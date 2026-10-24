@@ -33,11 +33,15 @@ and this project adheres to [Semantic Versioning][].
   and includes physical line numbers in malformed-line errors.
 * Action and rule-source values use strict lowercase text tokens
   in JSON and text encoding.
+* Provider now uses `fs.FS` with explicit override,
+  directory and base policy layers;
+  `ForDir` prepares decisions without later filesystem access.
 
 ### Removed
 
 * `ParseExtensions` and `MergeRules`; use `ExtensionRules`
   and standard slice concatenation instead.
+* Native-root Provider options, symlink checks and boolean batch helpers.
 
 ## [0.3.0][] - 2026-08-07
 

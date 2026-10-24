@@ -123,10 +123,13 @@ Use `QuotePattern` to create a literal `Rule.Pattern`.
 ## Recursive Provider
 
 ```go
-p, _ := pathrules.NewProvider("/project", pathrules.ProviderOptions{
+p, _ := pathrules.NewProvider(os.DirFS("/project"), pathrules.ProviderOptions{
     RulesFileName: ".pboignore",
     BaseRules: []pathrules.Rule{
         {Action: pathrules.ActionInclude, Pattern: "*.c"},
+    },
+    OverrideRules: []pathrules.Rule{
+        {Action: pathrules.ActionExclude, Pattern: "vendor/**"},
     },
     MatcherOptions: pathrules.MatcherOptions{
         DefaultAction: pathrules.ActionExclude,
@@ -137,22 +140,14 @@ ok, _ := p.Included("scripts/main.c", false)
 _ = ok
 ```
 
-`Provider` loads rules files from root to target directory,
-caches compiled matchers, and applies deterministic last-match-wins.
+`Provider` reads rules through `fs.FS`. Reuse it for one stable directory walk;
+`ForDir` prepares repeated decisions in one directory,
+and `DecideInDir` handles one-off batches.
 
-> [!IMPORTANT]  
-> for performance, reuse one `Provider` for the whole directory walk.
-> Creating a new `Provider` per file forces cold path behavior on every check.
-
-Provider hardening:
-
-* rejects invalid `RulesFileName` values
-  (path separators, absolute paths, `..`)
-* optional symlink/junction escape check
-  via `EnableSymlinkEscapeCheck` (disabled by default)
-
-For one-directory batch checks, use `DecideInDir` / `IncludedInDir` and pass
-entry names (`DirEntry`) instead of calling `Decide` per file.
+`os.DirFS` follows symlinks.
+For a rooted backend, callers on Go 1.24+
+can use `os.OpenRoot(...).FS()` and close the root themselves;
+`Provider` does not own the supplied filesystem.
 
 ## Extensions Helper
 

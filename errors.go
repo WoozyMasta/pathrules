@@ -26,10 +26,4 @@ var (
 	ErrInvalidProviderOptions = errors.New("invalid provider options")
 	// ErrLimitExceeded indicates that a fixed parser or compiler resource limit was exceeded.
 	ErrLimitExceeded = errors.New("limit exceeded")
-	// ErrNilProvider indicates a nil Provider receiver.
-	ErrNilProvider = errors.New("provider is nil")
-	// ErrPathOutsideRoot indicates path traversal or non-relative input path.
-	ErrPathOutsideRoot = errors.New("path is outside provider root")
-	// ErrRulesPathOutsideRoot indicates resolved rules file path escaped provider root.
-	ErrRulesPathOutsideRoot = errors.New("rules file path is outside provider root")
 )

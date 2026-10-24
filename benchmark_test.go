@@ -250,7 +250,7 @@ func BenchmarkProviderDecideCached(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
 
-	p, err := NewProvider(root, ProviderOptions{
+	p, err := NewProvider(os.DirFS(root), ProviderOptions{
 		RulesFileName: ".pboignore",
 		MatcherOptions: MatcherOptions{
 			DefaultAction: ActionInclude,
@@ -291,7 +291,7 @@ func BenchmarkProviderDecideCold(b *testing.B) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		p, err := NewProvider(root, ProviderOptions{
+		p, err := NewProvider(os.DirFS(root), ProviderOptions{
 			RulesFileName: ".pboignore",
 			MatcherOptions: MatcherOptions{
 				DefaultAction: ActionInclude,
@@ -315,7 +315,7 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
 
-	p, err := NewProvider(root, ProviderOptions{
+	p, err := NewProvider(os.DirFS(root), ProviderOptions{
 		RulesFileName: ".pboignore",
 		MatcherOptions: MatcherOptions{
 			DefaultAction: ActionInclude,
@@ -355,7 +355,7 @@ func BenchmarkProviderDecideInDirLoop(b *testing.B) {
 	root := b.TempDir()
 	prepareProviderBenchTree(b, root)
 
-	p, err := NewProvider(root, ProviderOptions{
+	p, err := NewProvider(os.DirFS(root), ProviderOptions{
 		RulesFileName: ".pboignore",
 		MatcherOptions: MatcherOptions{
 			DefaultAction: ActionInclude,
@@ -406,7 +406,7 @@ func BenchmarkProviderDecideDeepChain(b *testing.B) {
 			leafRelDir, leafName := buildDeepChainTree(b, root, depth)
 			leafRel := leafRelDir + "/" + leafName
 
-			p, err := NewProvider(root, ProviderOptions{
+			p, err := NewProvider(os.DirFS(root), ProviderOptions{
 				MatcherOptions: MatcherOptions{
 					DefaultAction: ActionInclude,
 				},
@@ -463,7 +463,7 @@ func BenchmarkNewProviderBaseRules(b *testing.B) {
 		b.ResetTimer()
 
 		for i := 0; i < b.N; i++ {
-			p, err := NewProvider(root, ProviderOptions{
+			p, err := NewProvider(os.DirFS(root), ProviderOptions{
 				RulesFileName: ".pboignore",
 				MatcherOptions: MatcherOptions{
 					DefaultAction: ActionInclude,
@@ -489,7 +489,7 @@ func BenchmarkNewProviderBaseRules(b *testing.B) {
 		b.ResetTimer()
 
 		for i := 0; i < b.N; i++ {
-			p, err := NewProvider(root, ProviderOptions{
+			p, err := NewProvider(os.DirFS(root), ProviderOptions{
 				RulesFileName: ".pboignore",
 				BaseRules:     baseRules,
 				MatcherOptions: MatcherOptions{
@@ -739,7 +739,7 @@ func prepareProviderBenchTree(b *testing.B, root string) {
 		b.Fatal(err)
 	}
 
-	docsRules := "!\n# keep markdown docs\n!**/*.md\n"
+	docsRules := "# keep markdown docs\n!**/*.md\n"
 	if err := os.WriteFile(
 		filepath.Join(root, "docs", "section_000", ".pboignore"),
 		[]byte(docsRules),

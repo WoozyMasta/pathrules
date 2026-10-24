@@ -8,9 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -21,89 +20,92 @@ const defaultRulesFileName = ".pathrules"
 
 // ProviderOptions configures recursive rules provider behavior.
 type ProviderOptions struct {
-	// RulesFileName is the rules file loaded in each directory in the path chain.
+	// RulesFileName is the virtual file name loaded in each directory.
 	// Empty value defaults to ".pathrules".
 	RulesFileName string `json:"rules_file_name,omitempty" yaml:"rules_file_name,omitempty"`
 
-	// BaseRules are in-memory rules evaluated before directory-loaded rules.
+	// BaseRules are evaluated after directory rules.
 	BaseRules []Rule `json:"base_rules,omitempty" yaml:"base_rules,omitempty"`
 
-	// ParseOptions controls how each directory's rules file is parsed.
+	// OverrideRules are evaluated before directory rules.
+	OverrideRules []Rule `json:"override_rules,omitempty" yaml:"override_rules,omitempty"`
+
+	// ParseOptions controls how directory rules files are parsed.
 	ParseOptions ParseOptions `json:"parse_options" yaml:"parse_options"`
 
-	// MatcherOptions controls rule matching behavior for all compiled matchers.
+	// MatcherOptions controls matching behavior for every policy layer.
 	MatcherOptions MatcherOptions `json:"matcher_options" yaml:"matcher_options"`
-
-	// EnableSymlinkEscapeCheck enables resolved-path validation to block
-	// symlink/junction escapes outside provider root.
-	// Default is false for lower cold-path overhead.
-	EnableSymlinkEscapeCheck bool `json:"enable_symlink_escape_check,omitempty" yaml:"enable_symlink_escape_check,omitempty"`
 }
 
-// DirEntry is one directory entry input for Provider batch APIs.
+// DirEntry is one directory entry input for Provider batch decisions.
 type DirEntry struct {
-	// Name is one entry name relative to target directory (without path separators).
+	// Name is one entry name relative to the target directory.
 	Name string `json:"name" yaml:"name"`
 
-	// IsDir reports whether entry path is a directory.
+	// IsDir reports whether the entry is a directory.
 	IsDir bool `json:"is_dir,omitempty" yaml:"is_dir,omitempty"`
 }
 
-// Provider loads rules files along path hierarchy and evaluates final decisions.
+// Provider loads rules files from an io/fs backend and evaluates decisions.
 type Provider struct {
-	// baseMatcher evaluates global in-memory rules before directory rules.
+	// fsys supplies virtual rules-file paths.
+	fsys fs.FS
+	// baseMatcher evaluates root-scoped fallback rules.
 	baseMatcher *Matcher
-	// cache stores directory-local compiled matcher by relative directory path.
+	// overrideMatcher evaluates the highest-priority root-scoped rules.
+	overrideMatcher *Matcher
+	// cache stores completed and in-flight directory loads by original key.
 	cache map[string]*cachedDirMatcher
-	// root is absolute provider root directory path.
-	root string
-	// resolvedRoot is provider root with symlinks/junctions resolved when possible.
-	resolvedRoot string
-	// rulesFileName is per-directory rules file name.
+	// rulesFileName is the per-directory virtual filename.
 	rulesFileName string
-	// parseOptions are shared, pre-validated rules-file parsing options.
+	// parseOptions are the validated options used for rules files.
 	parseOptions ParseOptions
 	// mu guards cache access.
 	mu sync.Mutex
-	// matcherOptions are shared compilation and decision options.
+	// matcherOptions are shared by every compiled policy layer.
 	matcherOptions MatcherOptions
-	// enableSymlinkEscapeCheck enables resolved-path root boundary validation.
-	enableSymlinkEscapeCheck bool
 }
 
-// cachedDirMatcher stores one directory rules matcher or a cached load error.
+// DirMatcher is a prepared, immutable policy for entries in one directory.
+type DirMatcher struct {
+	// relDir is the original root-relative directory prefix.
+	relDir string
+	// baseMatcher evaluates root-scoped fallback rules.
+	baseMatcher *Matcher
+	// overrideMatcher evaluates the highest-priority root-scoped rules.
+	overrideMatcher *Matcher
+	// dirMatchers holds immutable source matchers in root-to-leaf order.
+	dirMatchers []providerDirMatcher
+	// matcherOptions determine the effective default and candidate folding.
+	matcherOptions MatcherOptions
+}
+
+// cachedDirMatcher publishes one immutable load result to concurrent callers.
 type cachedDirMatcher struct {
-	// matcher is nil when directory has no rules file.
-	matcher *Matcher
-	// err stores parse/compile error for deterministic repeated calls.
+	// err is cached with the load result.
 	err error
-	// loading reports whether matcher is currently being loaded by another goroutine.
-	loading bool
-	// wg coordinates concurrent waiters for one load attempt.
+	// matcher is nil when the file was absent or loading failed.
+	matcher *Matcher
+	// wg publishes the load result to callers that arrived while it was loading.
 	wg sync.WaitGroup
+	// loading identifies the caller currently filling this cache entry.
+	loading bool
 }
 
-// providerDirMatcher is one prepared directory-level matcher with prefix.
+// providerDirMatcher evaluates rules loaded from one directory.
 type providerDirMatcher struct {
 	// matcher evaluates rules loaded from one directory.
 	matcher *Matcher
-	// prefix is relative directory prefix used for candidate trimming.
+	// prefix is the original root-relative directory path.
 	prefix string
+	// rulesFile is the root-relative source filename.
+	rulesFile string
 }
 
-// NewProvider creates a recursive rules provider rooted at rootDir.
-func NewProvider(rootDir string, opts ProviderOptions) (*Provider, error) {
-	absRoot, err := filepath.Abs(rootDir)
-	if err != nil {
-		return nil, fmt.Errorf("abs root: %w", err)
-	}
-
-	resolvedRoot := absRoot
-	if opts.EnableSymlinkEscapeCheck {
-		resolvedRoot, err = resolvePathOrAbs(absRoot)
-		if err != nil {
-			return nil, fmt.Errorf("resolve root: %w", err)
-		}
+// NewProvider creates a Provider backed by fsys.
+func NewProvider(fsys fs.FS, opts ProviderOptions) (*Provider, error) {
+	if fsys == nil {
+		return nil, fmt.Errorf("filesystem: %w", ErrInvalidProviderOptions)
 	}
 
 	opts.MatcherOptions.applyDefaults()
@@ -122,223 +124,262 @@ func NewProvider(rootDir string, opts ProviderOptions) (*Provider, error) {
 		return nil, err
 	}
 
-	var baseMatcher *Matcher
-
-	if len(opts.BaseRules) > 0 {
-		baseMatcher, err = NewMatcher(opts.BaseRules, opts.MatcherOptions)
-		if err != nil {
-			return nil, fmt.Errorf("compile base rules: %w", err)
-		}
-	}
-
 	rulesFileName, err := cleanRulesFileName(opts.RulesFileName)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Provider{
-		root:                     absRoot,
-		resolvedRoot:             resolvedRoot,
-		rulesFileName:            rulesFileName,
-		matcherOptions:           opts.MatcherOptions,
-		parseOptions:             opts.ParseOptions,
-		baseMatcher:              baseMatcher,
-		enableSymlinkEscapeCheck: opts.EnableSymlinkEscapeCheck,
-		cache:                    make(map[string]*cachedDirMatcher),
-	}, nil
-}
-
-// Decide returns final include/exclude decision for a path relative to provider root.
-//
-// Decision order:
-//  1. BaseRules matcher.
-//  2. Rules files from root to deepest containing directory.
-//
-// Last matched rule wins.
-func (p *Provider) Decide(relPath string, isDir bool) (MatchResult, error) {
-	if p == nil {
-		return MatchResult{}, ErrNilProvider
-	}
-
-	normalized, err := cleanRelPath(relPath)
-	if err != nil {
-		return MatchResult{}, err
-	}
-
-	matchPath := normalized
-	if p.matcherOptions.CaseInsensitive {
-		matchPath = asciiLower(normalized)
-	}
-
-	res := MatchResult{
-		RuleIndex: -1,
-		Action:    p.matcherOptions.DefaultAction,
-		Source:    SourceNone,
-	}
-
-	if p.baseMatcher != nil {
-		baseRes := p.baseMatcher.decideFolded(matchPath, isDir)
-		if baseRes.Matched() {
-			baseRes.Source = SourceBase
-			res = baseRes
-		}
-	}
-
-	relDir := pathDir(normalized)
-	if err := p.applyDirMatcherDecision("", normalized, matchPath, isDir, &res); err != nil {
-		return MatchResult{}, err
-	}
-
-	if relDir != "" {
-		for i := 0; i < len(relDir); i++ {
-			if relDir[i] != '/' {
-				continue
-			}
-
-			if err := p.applyDirMatcherDecision(relDir[:i], normalized, matchPath, isDir, &res); err != nil {
-				return MatchResult{}, err
-			}
-		}
-
-		if err := p.applyDirMatcherDecision(relDir, normalized, matchPath, isDir, &res); err != nil {
-			return MatchResult{}, err
-		}
-	}
-
-	return res, nil
-}
-
-// DecideInDir returns decisions for multiple entries from one directory.
-//
-// The same directory matcher chain is loaded once and reused for every entry.
-func (p *Provider) DecideInDir(relDir string, entries []DirEntry) ([]MatchResult, error) {
-	if p == nil {
-		return nil, ErrNilProvider
-	}
-
-	normalizedDir, err := cleanRelDir(relDir)
+	baseMatcher, err := compileProviderRules(
+		opts.BaseRules, opts.MatcherOptions, "base rules",
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	entryNames := make([]string, len(entries))
+	overrideMatcher, err := compileProviderRules(
+		opts.OverrideRules, opts.MatcherOptions, "override rules",
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Provider{
+		fsys:            fsys,
+		baseMatcher:     baseMatcher,
+		overrideMatcher: overrideMatcher,
+		rulesFileName:   rulesFileName,
+		parseOptions:    opts.ParseOptions,
+		matcherOptions:  opts.MatcherOptions,
+		cache:           make(map[string]*cachedDirMatcher),
+	}, nil
+}
+
+// Decide returns the decision for a canonical path relative to the FS root.
+func (p *Provider) Decide(candidate string, isDir bool) (MatchResult, error) {
+	if err := validateCandidate(candidate); err != nil {
+		return MatchResult{}, err
+	}
+
+	directory := ""
+	if separator := strings.LastIndexByte(candidate, '/'); separator >= 0 {
+		directory = candidate[:separator]
+	}
+
+	// Keep common-depth decisions off the heap while allowing deeper paths to grow.
+	var inlineMatchers [8]providerDirMatcher
+
+	dirMatchers, err := p.prepareProviderDirMatchers(directory, inlineMatchers[:0])
+	if err != nil {
+		return MatchResult{}, err
+	}
+
+	return evaluateProvider(
+		p.baseMatcher,
+		p.overrideMatcher,
+		p.matcherOptions,
+		dirMatchers,
+		candidate,
+		isDir,
+	), nil
+}
+
+// Included reports whether candidate is included by the provider policy.
+func (p *Provider) Included(candidate string, isDir bool) (bool, error) {
+	result, err := p.Decide(candidate, isDir)
+	if err != nil {
+		return false, err
+	}
+
+	return result.Included(), nil
+}
+
+// Excluded reports whether candidate is excluded by the provider policy.
+func (p *Provider) Excluded(candidate string, isDir bool) (bool, error) {
+	result, err := p.Decide(candidate, isDir)
+	if err != nil {
+		return false, err
+	}
+
+	return result.Excluded(), nil
+}
+
+// ForDir prepares all policy sources applicable to entries inside relDir.
+func (p *Provider) ForDir(relDir string) (*DirMatcher, error) {
+	normalized, err := cleanRelDir(relDir)
+	if err != nil {
+		return nil, err
+	}
+
+	return p.forDirValidated(normalized)
+}
+
+// Decide returns the decision for one entry name in the prepared directory.
+func (m *DirMatcher) Decide(name string, isDir bool) (MatchResult, error) {
+	if err := validateEntryName(name); err != nil {
+		return MatchResult{}, err
+	}
+
+	candidate := name
+	if m.relDir != "" {
+		candidate = m.relDir + "/" + name
+	}
+
+	return evaluateProvider(
+		m.baseMatcher,
+		m.overrideMatcher,
+		m.matcherOptions,
+		m.dirMatchers,
+		candidate,
+		isDir,
+	), nil
+}
+
+// Included reports whether the entry is included by the prepared policy.
+func (m *DirMatcher) Included(name string, isDir bool) (bool, error) {
+	result, err := m.Decide(name, isDir)
+	if err != nil {
+		return false, err
+	}
+
+	return result.Included(), nil
+}
+
+// Excluded reports whether the entry is excluded by the prepared policy.
+func (m *DirMatcher) Excluded(name string, isDir bool) (bool, error) {
+	result, err := m.Decide(name, isDir)
+	if err != nil {
+		return false, err
+	}
+
+	return result.Excluded(), nil
+}
+
+// DecideInDir returns decisions for entries in relDir without partial results.
+func (p *Provider) DecideInDir(relDir string, entries []DirEntry) ([]MatchResult, error) {
+	normalized, err := cleanRelDir(relDir)
+	if err != nil {
+		return nil, err
+	}
+
 	for i := range entries {
-		entryName, err := cleanEntryName(entries[i].Name)
-		if err != nil {
+		if err := validateEntryName(entries[i].Name); err != nil {
 			return nil, fmt.Errorf("entry %d (%q): %w", i, entries[i].Name, err)
 		}
-
-		entryNames[i] = entryName
 	}
 
 	if len(entries) == 0 {
 		return []MatchResult{}, nil
 	}
 
-	matchDir := normalizedDir
-	if p.matcherOptions.CaseInsensitive {
-		matchDir = asciiLower(normalizedDir)
-	}
-
-	dirMatchers, err := p.prepareProviderDirMatchers(normalizedDir)
+	prepared, err := p.forDirValidated(normalized)
 	if err != nil {
 		return nil, err
 	}
 
 	results := make([]MatchResult, len(entries))
 	for i := range entries {
-		entryName := entryNames[i]
+		name := entries[i].Name
+		candidate := name
 
-		fullPath := entryName
-		matchPath := entryName
-
-		if normalizedDir != "" {
-			fullPath = normalizedDir + "/" + entryName
-			matchPath = matchDir + "/" + entryName
+		if normalized != "" {
+			candidate = normalized + "/" + name
 		}
 
-		if p.matcherOptions.CaseInsensitive {
-			matchPath = asciiLower(matchPath)
-		}
-
-		res := MatchResult{
-			RuleIndex: -1,
-			Action:    p.matcherOptions.DefaultAction,
-			Source:    SourceNone,
-		}
-
-		if p.baseMatcher != nil {
-			baseRes := p.baseMatcher.decideFolded(matchPath, entries[i].IsDir)
-			if baseRes.Matched() {
-				baseRes.Source = SourceBase
-				res = baseRes
-			}
-		}
-
-		p.applyPreparedDirMatchers(dirMatchers, fullPath, matchPath, entries[i].IsDir, &res)
-
-		results[i] = res
+		results[i] = evaluateProvider(
+			prepared.baseMatcher,
+			prepared.overrideMatcher,
+			prepared.matcherOptions,
+			prepared.dirMatchers,
+			candidate,
+			entries[i].IsDir,
+		)
 	}
 
 	return results, nil
 }
 
-// Included reports whether path is included by provider decision.
-func (p *Provider) Included(relPath string, isDir bool) (bool, error) {
-	res, err := p.Decide(relPath, isDir)
-	if err != nil {
-		return false, err
-	}
-
-	return res.Included(), nil
-}
-
-// Excluded reports whether path is excluded by provider decision.
-func (p *Provider) Excluded(relPath string, isDir bool) (bool, error) {
-	res, err := p.Decide(relPath, isDir)
-	if err != nil {
-		return false, err
-	}
-
-	return res.Excluded(), nil
-}
-
-// IncludedInDir reports include decisions for multiple entries from one directory.
-func (p *Provider) IncludedInDir(relDir string, entries []DirEntry) ([]bool, error) {
-	results, err := p.DecideInDir(relDir, entries)
+// forDirValidated prepares a directory after its public boundary validation.
+func (p *Provider) forDirValidated(normalized string) (*DirMatcher, error) {
+	dirMatchers, err := p.prepareProviderDirMatchers(normalized, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	included := make([]bool, len(results))
-	for i := range results {
-		included[i] = results[i].Included()
-	}
-
-	return included, nil
+	return &DirMatcher{
+		relDir:          normalized,
+		baseMatcher:     p.baseMatcher,
+		overrideMatcher: p.overrideMatcher,
+		dirMatchers:     dirMatchers,
+		matcherOptions:  p.matcherOptions,
+	}, nil
 }
 
-// ExcludedInDir reports exclude decisions for multiple entries from one directory.
-func (p *Provider) ExcludedInDir(relDir string, entries []DirEntry) ([]bool, error) {
-	results, err := p.DecideInDir(relDir, entries)
+// prepareProviderDirMatchers loads applicable rule files from root to dir.
+func (p *Provider) prepareProviderDirMatchers(
+	dir string,
+	storage []providerDirMatcher,
+) ([]providerDirMatcher, error) {
+	matchers := storage
+	if matchers == nil {
+		matchers = make([]providerDirMatcher, 0, strings.Count(dir, "/")+2)
+	}
+
+	var err error
+
+	matchers, err = p.appendProviderDirMatcher(matchers, "")
 	if err != nil {
 		return nil, err
 	}
 
-	excluded := make([]bool, len(results))
-	for i := range results {
-		excluded[i] = results[i].Excluded()
+	for i := 0; i < len(dir); i++ {
+		if dir[i] != '/' {
+			continue
+		}
+
+		matchers, err = p.appendProviderDirMatcher(matchers, dir[:i])
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	return excluded, nil
+	if dir != "" {
+		matchers, err = p.appendProviderDirMatcher(matchers, dir)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return matchers, nil
 }
 
-// loadDirMatcher returns cached or newly loaded matcher for one relative directory.
-func (p *Provider) loadDirMatcher(relDir string) (*Matcher, error) {
+// appendProviderDirMatcher loads one source into a prepared chain when present.
+func (p *Provider) appendProviderDirMatcher(
+	matchers []providerDirMatcher,
+	directory string,
+) ([]providerDirMatcher, error) {
+	matcher, err := p.loadDirMatcher(directory)
+	if err != nil {
+		return nil, err
+	}
+
+	if matcher == nil {
+		return matchers, nil
+	}
+
+	matchers = append(matchers, providerDirMatcher{
+		matcher:   matcher,
+		prefix:    directory,
+		rulesFile: rulesFileName(directory, p.rulesFileName),
+	})
+
+	return matchers, nil
+}
+
+// loadDirMatcher returns the cached rules matcher for one original directory key.
+func (p *Provider) loadDirMatcher(directory string) (*Matcher, error) {
 	p.mu.Lock()
 
-	cached, ok := p.cache[relDir]
-	if ok {
+	if cached, ok := p.cache[directory]; ok {
 		loading := cached.loading
 		p.mu.Unlock()
 
@@ -346,370 +387,197 @@ func (p *Provider) loadDirMatcher(relDir string) (*Matcher, error) {
 			cached.wg.Wait()
 		}
 
-		return unwrapCachedDirMatcher(cached)
+		return cached.matcher, cached.err
 	}
 
-	cached = &cachedDirMatcher{
-		loading: true,
-	}
+	cached := &cachedDirMatcher{loading: true}
 	cached.wg.Add(1)
 
-	p.cache[relDir] = cached
+	p.cache[directory] = cached
 	p.mu.Unlock()
 
-	matcher, loadErr := p.loadAndCompileDirMatcher(relDir)
+	// Keep filesystem work outside the lock so unrelated directory keys load concurrently.
+	matcher, err := p.loadAndCompileDirMatcher(directory)
 
 	p.mu.Lock()
 
 	cached.matcher = matcher
-	cached.err = loadErr
+	cached.err = err
 	cached.loading = false
 	cached.wg.Done()
 	p.mu.Unlock()
 
-	return matcher, loadErr
+	return matcher, err
 }
 
-// loadAndCompileDirMatcher loads and compiles one directory rules file.
-func (p *Provider) loadAndCompileDirMatcher(relDir string) (*Matcher, error) {
-	if !p.enableSymlinkEscapeCheck {
-		fullDir := filepath.Join(p.root, filepath.FromSlash(relDir))
-		rulesPath := filepath.Join(fullDir, p.rulesFileName)
+// loadAndCompileDirMatcher reads and compiles a rules file for one directory.
+func (p *Provider) loadAndCompileDirMatcher(directory string) (*Matcher, error) {
+	rulesFile := rulesFileName(directory, p.rulesFileName)
 
-		file, err := os.Open(rulesPath)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil, nil
-			}
-
-			return nil, fmt.Errorf("read %s: %w", rulesPath, err)
-		}
-
-		rules, err := ParseRules(file, p.parseOptions)
-		_ = file.Close()
-
-		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", rulesPath, err)
-		}
-
-		matcher, err := NewMatcher(rules, p.matcherOptions)
-		if err != nil {
-			return nil, fmt.Errorf("compile %s: %w", rulesPath, err)
-		}
-
-		return matcher, nil
-	}
-
-	rulesPath, found, err := p.resolveAndValidateRulesPath(relDir)
+	file, err := p.fsys.Open(rulesFile)
 	if err != nil {
-		return nil, err
-	}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
 
-	if !found {
-		return nil, nil
-	}
-
-	file, err := os.Open(rulesPath)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", rulesPath, err)
+		return nil, fmt.Errorf("open rules file %q: %w", rulesFile, err)
 	}
 
 	defer func() { _ = file.Close() }()
 
 	rules, err := ParseRules(file, p.parseOptions)
 	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", rulesPath, err)
+		return nil, fmt.Errorf("parse rules file %q: %w", rulesFile, err)
 	}
 
 	matcher, err := NewMatcher(rules, p.matcherOptions)
 	if err != nil {
-		return nil, fmt.Errorf("compile %s: %w", rulesPath, err)
+		return nil, fmt.Errorf("compile rules file %q: %w", rulesFile, err)
 	}
 
 	return matcher, nil
 }
 
-// resolveAndValidateRulesPath resolves one rules file path and ensures it stays under provider root.
-func (p *Provider) resolveAndValidateRulesPath(relDir string) (string, bool, error) {
-	fullDir := filepath.Join(p.root, filepath.FromSlash(relDir))
-	rulesPath := filepath.Join(fullDir, p.rulesFileName)
-
-	_, err := os.Lstat(rulesPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", false, nil
-		}
-
-		return "", false, fmt.Errorf("stat %s: %w", rulesPath, err)
-	}
-
-	resolvedRulesPath, err := resolvePathOrAbs(rulesPath)
-	if err != nil {
-		return "", false, fmt.Errorf("resolve %s: %w", rulesPath, err)
-	}
-
-	if !isPathWithinRoot(p.resolvedRoot, resolvedRulesPath) {
-		return "", false, fmt.Errorf("%w: %s", ErrRulesPathOutsideRoot, rulesPath)
-	}
-
-	return rulesPath, true, nil
-}
-
-// prepareProviderDirMatchers loads and prepares directory-level matchers for one directory.
-func (p *Provider) prepareProviderDirMatchers(relDir string) ([]providerDirMatcher, error) {
-	matchers := make([]providerDirMatcher, 0, strings.Count(relDir, "/")+2)
-
-	if matcher, err := p.loadDirMatcher(""); err != nil {
-		return nil, err
-	} else if matcher != nil {
-		matchers = append(matchers, providerDirMatcher{
-			matcher: matcher,
-			prefix:  "",
-		})
-	}
-
-	if relDir == "" {
-		return matchers, nil
-	}
-
-	for i := 0; i < len(relDir); i++ {
-		if relDir[i] != '/' {
-			continue
-		}
-
-		rel := relDir[:i]
-
-		matcher, err := p.loadDirMatcher(rel)
-		if err != nil {
-			return nil, err
-		}
-
-		if matcher == nil {
-			continue
-		}
-
-		matchers = append(matchers, providerDirMatcher{
-			matcher: matcher,
-			prefix:  rel,
-		})
-	}
-
-	matcher, err := p.loadDirMatcher(relDir)
-	if err != nil {
-		return nil, err
-	}
-
-	if matcher != nil {
-		matchers = append(matchers, providerDirMatcher{
-			matcher: matcher,
-			prefix:  relDir,
-		})
-	}
-
-	return matchers, nil
-}
-
-// applyDirMatcherDecision evaluates one directory-level matcher and updates final result.
-func (p *Provider) applyDirMatcherDecision(
-	rel string,
-	normalized string,
-	matchPath string,
+// evaluateProvider applies policy priority to already prepared sources.
+func evaluateProvider(
+	baseMatcher *Matcher,
+	overrideMatcher *Matcher,
+	options MatcherOptions,
+	dirMatchers []providerDirMatcher,
+	candidate string,
 	isDir bool,
-	res *MatchResult,
-) error {
-	matcher, err := p.loadDirMatcher(rel)
-	if err != nil {
-		return err
+) MatchResult {
+	matchPath := candidate
+	if options.CaseInsensitive {
+		matchPath = asciiLower(candidate)
 	}
 
+	if overrideMatcher != nil {
+		if result, matched := evaluateProviderMatcher(
+			overrideMatcher, matchPath, isDir, SourceOverride, "",
+		); matched {
+			return result
+		}
+	}
+
+	for i := range slices.Backward(dirMatchers) {
+		current := dirMatchers[i]
+		localPath := matchPath
+
+		if current.prefix != "" {
+			localPath = matchPath[len(current.prefix)+1:]
+		}
+
+		if result, matched := evaluateProviderMatcher(
+			current.matcher, localPath, isDir, SourceFile, current.rulesFile,
+		); matched {
+			return result
+		}
+	}
+
+	if baseMatcher != nil {
+		if result, matched := evaluateProviderMatcher(
+			baseMatcher, matchPath, isDir, SourceBase, "",
+		); matched {
+			return result
+		}
+	}
+
+	return MatchResult{
+		RuleIndex: -1,
+		Action:    options.DefaultAction,
+		Source:    SourceNone,
+	}
+}
+
+// evaluateProviderMatcher returns a result only when a concrete rule matched.
+func evaluateProviderMatcher(
+	matcher *Matcher,
+	candidate string,
+	isDir bool,
+	source RuleSource,
+	rulesFile string,
+) (MatchResult, bool) {
 	if matcher == nil {
-		return nil
+		return MatchResult{}, false
 	}
 
-	candidate := matchPath
-
-	if rel != "" {
-		// Rules from "dir/.pathrules" apply to paths under that directory, not to the
-		// directory path itself when it is being evaluated as a directory entry.
-		if normalized == rel {
-			return nil
-		}
-
-		prefix := matchPath[:len(rel)] + "/"
-		if !strings.HasPrefix(candidate, prefix) {
-			return nil
-		}
-
-		candidate = candidate[len(prefix):]
+	result := matcher.decideFolded(candidate, isDir)
+	if !result.Matched() {
+		return MatchResult{}, false
 	}
 
-	decision := matcher.decideFolded(candidate, isDir)
-	if !decision.Matched() {
-		return nil
-	}
+	result.Source = source
+	result.RulesFile = rulesFile
 
-	decision.Source = SourceFile
-	decision.RulesFile = rulesFileName(rel, p.rulesFileName)
-	*res = decision
-
-	return nil
+	return result, true
 }
 
-// applyPreparedDirMatchers evaluates prepared directory matchers and updates result.
-func (p *Provider) applyPreparedDirMatchers(
-	matchers []providerDirMatcher,
-	normalized string,
-	matchPath string,
-	isDir bool,
-	res *MatchResult,
-) {
-	for i := range matchers {
-		candidate := matchPath
-
-		if matchers[i].prefix != "" {
-			// Rules from "dir/.pathrules" apply to paths under that directory, not to the
-			// directory path itself when it is being evaluated as a directory entry.
-			if normalized == matchers[i].prefix {
-				continue
-			}
-
-			prefix := matchPath[:len(matchers[i].prefix)] + "/"
-			if !strings.HasPrefix(candidate, prefix) {
-				continue
-			}
-
-			candidate = candidate[len(prefix):]
-		}
-
-		decision := matchers[i].matcher.decideFolded(candidate, isDir)
-		if !decision.Matched() {
-			continue
-		}
-
-		decision.Source = SourceFile
-		decision.RulesFile = rulesFileName(matchers[i].prefix, p.rulesFileName)
-		*res = decision
-	}
-}
-
-// rulesFileName returns the slash-separated provider-relative rules filename.
-func rulesFileName(directory string, fileName string) string {
-	if directory == "" {
-		return fileName
-	}
-
-	return path.Join(directory, fileName)
-}
-
-// unwrapCachedDirMatcher unwraps cached directory matcher entry.
-func unwrapCachedDirMatcher(entry *cachedDirMatcher) (*Matcher, error) {
-	if entry == nil {
+// compileProviderRules compiles one root-scoped provider policy layer.
+func compileProviderRules(rules []Rule, options MatcherOptions, label string) (*Matcher, error) {
+	if len(rules) == 0 {
 		return nil, nil
 	}
 
-	if entry.err != nil {
-		return nil, entry.err
+	matcher, err := NewMatcher(rules, options)
+	if err != nil {
+		return nil, fmt.Errorf("compile %s: %w", label, err)
 	}
 
-	return entry.matcher, nil
+	return matcher, nil
 }
 
-// cleanRulesFileName validates and normalizes provider rules file name.
+// cleanRulesFileName validates one virtual filename.
 func cleanRulesFileName(raw string) (string, error) {
 	name := raw
 	if name == "" {
 		name = defaultRulesFileName
 	}
 
-	if !utf8.ValidString(name) || strings.IndexByte(name, 0) >= 0 || filepath.IsAbs(name) ||
-		strings.ContainsAny(name, `/\\:`) {
-		return "", ErrInvalidRulesFileName
-	}
-
-	if name == "." || name == ".." {
+	if !utf8.ValidString(name) ||
+		strings.IndexByte(name, 0) >= 0 ||
+		!fs.ValidPath(name) ||
+		name == "." ||
+		name == ".." ||
+		strings.ContainsRune(name, '/') {
 		return "", ErrInvalidRulesFileName
 	}
 
 	return name, nil
 }
 
-// cleanRelDir normalizes and validates provider-relative directory path.
+// cleanRelDir validates a directory context, mapping root spelling to the empty prefix.
 func cleanRelDir(raw string) (string, error) {
-	if raw == "" || raw == "." {
+	if raw == "." {
 		return "", nil
 	}
 
-	return cleanRelPath(raw)
-}
-
-// cleanEntryName normalizes and validates one directory entry name.
-func cleanEntryName(raw string) (string, error) {
-	if raw == "" || !utf8.ValidString(raw) || strings.IndexByte(raw, 0) >= 0 {
-		return "", ErrInvalidEntryName
-	}
-
-	if filepath.IsAbs(raw) || strings.ContainsAny(raw, `/\\:`) || raw == "." || raw == ".." {
-		return "", ErrInvalidEntryName
+	if err := validateCandidate(raw); err != nil {
+		return "", err
 	}
 
 	return raw, nil
 }
 
-// resolvePathOrAbs resolves symlinks/junctions and falls back to absolute path for non-link paths.
-func resolvePathOrAbs(path string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err == nil {
-		return resolved, nil
+// validateEntryName validates a single directory entry component.
+func validateEntryName(name string) error {
+	if name == "." ||
+		name == ".." ||
+		!fs.ValidPath(name) ||
+		strings.ContainsRune(name, '/') ||
+		strings.IndexByte(name, 0) >= 0 ||
+		!utf8.ValidString(name) {
+		return ErrInvalidEntryName
 	}
 
-	abs, absErr := filepath.Abs(path)
-	if absErr != nil {
-		return "", absErr
-	}
-
-	if os.IsNotExist(err) {
-		return abs, nil
-	}
-
-	return "", err
+	return nil
 }
 
-// isPathWithinRoot reports whether target path is inside root path.
-func isPathWithinRoot(root string, target string) bool {
-	rel, err := filepath.Rel(root, target)
-	if err != nil {
-		return false
+// rulesFileName returns the slash-separated root-relative rules file path.
+func rulesFileName(directory string, fileName string) string {
+	if directory == "" {
+		return fileName
 	}
 
-	if rel == "." {
-		return true
-	}
-
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false
-	}
-
-	return true
-}
-
-// cleanRelPath normalizes and validates one provider-relative path.
-func cleanRelPath(raw string) (string, error) {
-	if raw == "" || !utf8.ValidString(raw) || strings.IndexByte(raw, 0) >= 0 || !fs.ValidPath(raw) || raw == "." {
-		return "", ErrPathOutsideRoot
-	}
-
-	if strings.ContainsAny(raw, `\\:`) {
-		return "", ErrPathOutsideRoot
-	}
-
-	return raw, nil
-}
-
-// pathDir returns slash-separated directory part for a relative path.
-func pathDir(relPath string) string {
-	if i := strings.LastIndexByte(relPath, '/'); i >= 0 {
-		return relPath[:i]
-	}
-
-	return ""
+	return path.Join(directory, fileName)
 }

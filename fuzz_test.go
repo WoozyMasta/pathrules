@@ -254,7 +254,7 @@ func FuzzProviderDecide(f *testing.F) {
 			t.Fatalf("WriteFile sub rules: %v", err)
 		}
 
-		p, err := NewProvider(root, ProviderOptions{
+		p, err := NewProvider(os.DirFS(root), ProviderOptions{
 			MatcherOptions: MatcherOptions{DefaultAction: ActionInclude},
 		})
 		if err != nil {
@@ -263,7 +263,7 @@ func FuzzProviderDecide(f *testing.F) {
 
 		res, err := p.Decide(relPath, false)
 		if err != nil {
-			// Malformed rule content or an invalid/outside-root path
+			// Malformed rule content or an invalid virtual path
 			// are expected normal errors, not panics.
 			return
 		}
