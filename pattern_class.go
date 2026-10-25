@@ -33,18 +33,14 @@ var posixClasses = map[string][]runeRange{
 
 // runeRange is an inclusive Unicode code-point interval.
 type runeRange struct {
-	// start is the inclusive first code point.
-	start rune
-	// end is the inclusive last code point.
-	end rune
+	start rune // start is the inclusive first code point.
+	end   rune // end is the inclusive last code point.
 }
 
 // classToken is one literal code point or POSIX class in a glob bracket expression.
 type classToken struct {
-	// class is a POSIX class name or the escaped-hyphen marker.
-	class string
-	// r is the literal code point when class is empty or escapedHyphenToken.
-	r rune
+	class string // class is a POSIX class name or the escaped-hyphen marker.
+	r     rune   // r is the literal code point when class is empty or escapedHyphenToken.
 }
 
 // findCharClassEnd returns the byte offset of a class's closing bracket.
@@ -62,6 +58,8 @@ func findCharClassEnd(pattern string, start int) int {
 		i++
 	}
 
+	inPOSIXClass := false
+
 	for i < len(pattern) {
 		if pattern[i] == '\\' {
 			i++
@@ -73,12 +71,18 @@ func findCharClassEnd(pattern string, start int) int {
 			continue
 		}
 
-		if i+1 < len(pattern) && pattern[i] == '[' && pattern[i+1] == ':' {
-			if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
-				i += end + 4
+		if !inPOSIXClass && i+1 < len(pattern) && pattern[i] == '[' && pattern[i+1] == ':' {
+			inPOSIXClass = true
+			i += 2
 
-				continue
-			}
+			continue
+		}
+
+		if inPOSIXClass && i+1 < len(pattern) && pattern[i] == ':' && pattern[i+1] == ']' {
+			inPOSIXClass = false
+			i += 2
+
+			continue
 		}
 
 		if pattern[i] == ']' {

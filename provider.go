@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -48,58 +47,39 @@ type DirEntry struct {
 
 // Provider loads rules files from an io/fs backend and evaluates decisions.
 type Provider struct {
-	// fsys supplies virtual rules-file paths.
-	fsys fs.FS
-	// baseMatcher evaluates root-scoped fallback rules.
-	baseMatcher *Matcher
-	// overrideMatcher evaluates the highest-priority root-scoped rules.
-	overrideMatcher *Matcher
-	// cache stores completed and in-flight directory loads by original key.
-	cache map[string]*cachedDirMatcher
-	// rulesFileName is the per-directory virtual filename.
-	rulesFileName string
-	// parseOptions are the validated options used for rules files.
-	parseOptions ParseOptions
-	// mu guards cache access.
-	mu sync.Mutex
-	// matcherOptions are shared by every compiled policy layer.
-	matcherOptions MatcherOptions
+	fsys            fs.FS                        // fsys supplies virtual rules-file paths.
+	baseMatcher     *Matcher                     // baseMatcher evaluates root-scoped fallback rules.
+	overrideMatcher *Matcher                     // overrideMatcher evaluates the highest-priority root-scoped rules.
+	cache           map[string]*cachedDirMatcher // cache stores completed and in-flight directory loads by original key.
+	rulesFileName   string                       // rulesFileName is the per-directory virtual filename.
+	parseOptions    ParseOptions                 // parseOptions are the validated options used for rules files.
+	mu              sync.Mutex                   // mu guards cache access.
+	matcherOptions  MatcherOptions               // matcherOptions are shared by every compiled policy layer.
 }
 
 // DirMatcher is a prepared, immutable policy for entries in one directory.
 type DirMatcher struct {
-	// relDir is the original root-relative directory prefix.
-	relDir string
-	// baseMatcher evaluates root-scoped fallback rules.
-	baseMatcher *Matcher
-	// overrideMatcher evaluates the highest-priority root-scoped rules.
-	overrideMatcher *Matcher
-	// dirMatchers holds immutable source matchers in root-to-leaf order.
-	dirMatchers []providerDirMatcher
-	// matcherOptions determine the effective default and candidate folding.
-	matcherOptions MatcherOptions
+	relDir          string               // relDir is the original root-relative directory prefix.
+	baseMatcher     *Matcher             // baseMatcher evaluates root-scoped fallback rules.
+	overrideMatcher *Matcher             // overrideMatcher evaluates the highest-priority root-scoped rules.
+	dirMatchers     []providerDirMatcher // dirMatchers holds immutable source matchers in root-to-leaf order.
+	matcherOptions  MatcherOptions       // matcherOptions determine the effective default and candidate folding.
 }
 
 // cachedDirMatcher publishes one immutable load result to concurrent callers.
 type cachedDirMatcher struct {
-	// err is cached with the load result.
-	err error
-	// matcher is nil when the file was absent or loading failed.
-	matcher *Matcher
-	// wg publishes the load result to callers that arrived while it was loading.
-	wg sync.WaitGroup
-	// loading identifies the caller currently filling this cache entry.
-	loading bool
+	err       error          // err is cached with the load result.
+	matcher   *Matcher       // matcher is nil when the file was absent or loading failed.
+	rulesFile string         // rulesFile is the loaded source path, or empty when the file was absent.
+	wg        sync.WaitGroup // wg publishes the load result to callers that arrived while it was loading.
+	loading   bool           // loading identifies the caller currently filling this cache entry.
 }
 
 // providerDirMatcher evaluates rules loaded from one directory.
 type providerDirMatcher struct {
-	// matcher evaluates rules loaded from one directory.
-	matcher *Matcher
-	// prefix is the original root-relative directory path.
-	prefix string
-	// rulesFile is the root-relative source filename.
-	rulesFile string
+	matcher   *Matcher // matcher evaluates rules loaded from one directory.
+	rulesFile string   // rulesFile is the root-relative source filename.
+	prefixLen int      // prefixLen is the byte length of the original directory prefix.
 }
 
 // NewProvider creates a Provider backed by fsys.
@@ -165,8 +145,8 @@ func (p *Provider) Decide(candidate string, isDir bool) (MatchResult, error) {
 		directory = candidate[:separator]
 	}
 
-	// Keep common-depth decisions off the heap while allowing deeper paths to grow.
-	var inlineMatchers [8]providerDirMatcher
+	// Keep common and benchmarked deep chains on the stack.
+	var inlineMatchers [32]providerDirMatcher
 
 	dirMatchers, err := p.prepareProviderDirMatchers(directory, inlineMatchers[:0])
 	if err != nil {
@@ -219,17 +199,13 @@ func (m *DirMatcher) Decide(name string, isDir bool) (MatchResult, error) {
 		return MatchResult{}, err
 	}
 
-	candidate := name
-	if m.relDir != "" {
-		candidate = m.relDir + "/" + name
-	}
-
-	return evaluateProvider(
+	return evaluateProviderEntry(
 		m.baseMatcher,
 		m.overrideMatcher,
 		m.matcherOptions,
 		m.dirMatchers,
-		candidate,
+		m.relDir,
+		name,
 		isDir,
 	), nil
 }
@@ -278,19 +254,13 @@ func (p *Provider) DecideInDir(relDir string, entries []DirEntry) ([]MatchResult
 
 	results := make([]MatchResult, len(entries))
 	for i := range entries {
-		name := entries[i].Name
-		candidate := name
-
-		if normalized != "" {
-			candidate = normalized + "/" + name
-		}
-
-		results[i] = evaluateProvider(
+		results[i] = evaluateProviderEntry(
 			prepared.baseMatcher,
 			prepared.overrideMatcher,
 			prepared.matcherOptions,
 			prepared.dirMatchers,
-			candidate,
+			normalized,
+			entries[i].Name,
 			entries[i].IsDir,
 		)
 	}
@@ -357,7 +327,7 @@ func (p *Provider) appendProviderDirMatcher(
 	matchers []providerDirMatcher,
 	directory string,
 ) ([]providerDirMatcher, error) {
-	matcher, err := p.loadDirMatcher(directory)
+	matcher, sourcePath, err := p.loadDirMatcher(directory)
 	if err != nil {
 		return nil, err
 	}
@@ -368,15 +338,15 @@ func (p *Provider) appendProviderDirMatcher(
 
 	matchers = append(matchers, providerDirMatcher{
 		matcher:   matcher,
-		prefix:    directory,
-		rulesFile: rulesFileName(directory, p.rulesFileName),
+		prefixLen: len(directory),
+		rulesFile: sourcePath,
 	})
 
 	return matchers, nil
 }
 
 // loadDirMatcher returns the cached rules matcher for one original directory key.
-func (p *Provider) loadDirMatcher(directory string) (*Matcher, error) {
+func (p *Provider) loadDirMatcher(directory string) (*Matcher, string, error) {
 	p.mu.Lock()
 
 	if cached, ok := p.cache[directory]; ok {
@@ -387,7 +357,7 @@ func (p *Provider) loadDirMatcher(directory string) (*Matcher, error) {
 			cached.wg.Wait()
 		}
 
-		return cached.matcher, cached.err
+		return cached.matcher, cached.rulesFile, cached.err
 	}
 
 	cached := &cachedDirMatcher{loading: true}
@@ -397,45 +367,46 @@ func (p *Provider) loadDirMatcher(directory string) (*Matcher, error) {
 	p.mu.Unlock()
 
 	// Keep filesystem work outside the lock so unrelated directory keys load concurrently.
-	matcher, err := p.loadAndCompileDirMatcher(directory)
+	matcher, rulesFile, err := p.loadAndCompileDirMatcher(directory)
 
 	p.mu.Lock()
 
 	cached.matcher = matcher
+	cached.rulesFile = rulesFile
 	cached.err = err
 	cached.loading = false
 	cached.wg.Done()
 	p.mu.Unlock()
 
-	return matcher, err
+	return matcher, rulesFile, err
 }
 
 // loadAndCompileDirMatcher reads and compiles a rules file for one directory.
-func (p *Provider) loadAndCompileDirMatcher(directory string) (*Matcher, error) {
+func (p *Provider) loadAndCompileDirMatcher(directory string) (*Matcher, string, error) {
 	rulesFile := rulesFileName(directory, p.rulesFileName)
 
 	file, err := p.fsys.Open(rulesFile)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return nil, "", nil
 		}
 
-		return nil, fmt.Errorf("open rules file %q: %w", rulesFile, err)
+		return nil, "", fmt.Errorf("open rules file %q: %w", rulesFile, err)
 	}
 
 	defer func() { _ = file.Close() }()
 
 	rules, err := ParseRules(file, p.parseOptions)
 	if err != nil {
-		return nil, fmt.Errorf("parse rules file %q: %w", rulesFile, err)
+		return nil, "", fmt.Errorf("parse rules file %q: %w", rulesFile, err)
 	}
 
 	matcher, err := NewMatcher(rules, p.matcherOptions)
 	if err != nil {
-		return nil, fmt.Errorf("compile rules file %q: %w", rulesFile, err)
+		return nil, "", fmt.Errorf("compile rules file %q: %w", rulesFile, err)
 	}
 
-	return matcher, nil
+	return matcher, rulesFile, nil
 }
 
 // evaluateProvider applies policy priority to already prepared sources.
@@ -452,20 +423,77 @@ func evaluateProvider(
 		matchPath = asciiLower(candidate)
 	}
 
+	return evaluateProviderCandidate(
+		baseMatcher, overrideMatcher, options, dirMatchers, matchPath, 0, isDir,
+	)
+}
+
+// evaluateProviderEntry avoids assembling a root-relative path for leaf-only policies.
+func evaluateProviderEntry(
+	baseMatcher *Matcher,
+	overrideMatcher *Matcher,
+	options MatcherOptions,
+	dirMatchers []providerDirMatcher,
+	relDir string,
+	name string,
+	isDir bool,
+) MatchResult {
+	needsRootPath := baseMatcher != nil || overrideMatcher != nil
+	if !needsRootPath {
+		for i := range dirMatchers {
+			if dirMatchers[i].prefixLen != len(relDir) {
+				needsRootPath = true
+
+				break
+			}
+		}
+	}
+
+	candidate := name
+	candidateBase := len(relDir) + 1
+
+	if relDir == "" {
+		candidateBase = 0
+	} else if needsRootPath {
+		candidate = relDir + "/" + name
+		candidateBase = 0
+	}
+
+	if options.CaseInsensitive {
+		candidate = asciiLower(candidate)
+	}
+
+	return evaluateProviderCandidate(
+		baseMatcher, overrideMatcher, options, dirMatchers, candidate, candidateBase, isDir,
+	)
+}
+
+// evaluateProviderCandidate applies source priority to an already folded path view.
+func evaluateProviderCandidate(
+	baseMatcher *Matcher,
+	overrideMatcher *Matcher,
+	options MatcherOptions,
+	dirMatchers []providerDirMatcher,
+	candidate string,
+	candidateBase int,
+	isDir bool,
+) MatchResult {
 	if overrideMatcher != nil {
 		if result, matched := evaluateProviderMatcher(
-			overrideMatcher, matchPath, isDir, SourceOverride, "",
+			overrideMatcher, candidate, isDir, SourceOverride, "",
 		); matched {
 			return result
 		}
 	}
 
-	for i := range slices.Backward(dirMatchers) {
+	//nolint:modernize // Explicit indexing avoids iterator overhead in the measured hot path.
+	for i := len(dirMatchers) - 1; i >= 0; i-- {
 		current := dirMatchers[i]
-		localPath := matchPath
+		localPath := candidate
 
-		if current.prefix != "" {
-			localPath = matchPath[len(current.prefix)+1:]
+		if current.prefixLen > 0 {
+			localStart := current.prefixLen + 1 - candidateBase
+			localPath = candidate[localStart:]
 		}
 
 		if result, matched := evaluateProviderMatcher(
@@ -477,7 +505,7 @@ func evaluateProvider(
 
 	if baseMatcher != nil {
 		if result, matched := evaluateProviderMatcher(
-			baseMatcher, matchPath, isDir, SourceBase, "",
+			baseMatcher, candidate, isDir, SourceBase, "",
 		); matched {
 			return result
 		}

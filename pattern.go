@@ -21,30 +21,28 @@ const (
 	maxRules = 16_384
 )
 
-// compiledRule is one source rule and its brace-expanded alternatives.
+// compiledRule indexes one source rule's brace-expanded alternatives.
+// The rule and expansion limits keep its pattern indices within uint32.
 type compiledRule struct {
-	// alternatives are brace-expanded strategies for the original input rule.
-	alternatives []compiledPattern
-	// action is the input rule's decision without retaining its pattern text.
-	action Action
+	patternStart uint32 // patternStart is the first alternative in the matcher's pattern table.
+	patternEnd   uint32 // patternEnd is the first pattern after this rule's alternatives.
+	action       Action // action is the input rule's decision without retaining its pattern text.
 }
 
 // compiledPattern matches one validated pattern alternative.
 type compiledPattern struct {
-	// re matches an object that is the complete pattern target.
-	re *regexp.Regexp
-	// descendantRE matches paths below a directory-only target.
-	descendantRE *regexp.Regexp
-	// componentOnly enables basename matching for slashless rules.
-	componentOnly bool
-	// dirOnly restricts exact matches to directories and inherits to descendants.
-	dirOnly bool
+	re           *regexp.Regexp // re matches an object that is the complete pattern target.
+	descendantRE *regexp.Regexp // descendantRE matches paths below a directory-only target.
 }
 
-// compileRule validates and compiles one source rule.
-func compileRule(rule Rule, opts MatcherOptions) (compiledRule, error) {
+// compileRule validates and appends one source rule's alternatives.
+func compileRule(
+	rule Rule,
+	opts MatcherOptions,
+	patterns []compiledPattern,
+) (compiledRule, []compiledPattern, error) {
 	if !rule.Action.valid() {
-		return compiledRule{}, fmt.Errorf("%w: unsupported action %d", ErrInvalidRule, rule.Action)
+		return compiledRule{}, patterns, fmt.Errorf("%w: unsupported action %d", ErrInvalidRule, rule.Action)
 	}
 
 	if rule.Pattern == "" ||
@@ -52,53 +50,82 @@ func compileRule(rule Rule, opts MatcherOptions) (compiledRule, error) {
 		strings.IndexByte(rule.Pattern, 0) >= 0 ||
 		!utf8.ValidString(rule.Pattern) {
 		if len(rule.Pattern) > maxPatternBytes {
-			return compiledRule{}, fmt.Errorf("%w: pattern exceeds %d bytes", ErrLimitExceeded, maxPatternBytes)
+			return compiledRule{}, patterns, fmt.Errorf(
+				"%w: pattern exceeds %d bytes",
+				ErrLimitExceeded,
+				maxPatternBytes,
+			)
 		}
 
-		return compiledRule{}, fmt.Errorf("%w: empty pattern or invalid text", ErrInvalidPattern)
+		return compiledRule{}, patterns, fmt.Errorf("%w: empty pattern or invalid text", ErrInvalidPattern)
 	}
 
 	pattern, err := normalizePatternEscapes(rule.Pattern)
 	if err != nil {
-		return compiledRule{}, fmt.Errorf("%w: %w", ErrInvalidPattern, err)
+		return compiledRule{}, patterns, fmt.Errorf("%w: %w", ErrInvalidPattern, err)
 	}
 
-	patterns := []string{pattern}
-	if opts.EnableBraceExpansion {
-		patterns, err = expandBraces(pattern)
+	var alternatives []string
+
+	if opts.EnableBraceExpansion && strings.IndexByte(pattern, '{') >= 0 {
+		var groups []braceGroup
+
+		groups, err = findBraceGroups(pattern)
 		if err != nil {
-			return compiledRule{}, err
+			return compiledRule{}, patterns, err
+		}
+
+		if len(groups) > 0 {
+			alternatives, err = expandBraceGroups(pattern, groups)
+			if err != nil {
+				return compiledRule{}, patterns, err
+			}
 		}
 	}
 
-	totalBytes := 0
-	for _, alternative := range patterns {
-		if len(alternative) > maxPatternBytes || totalBytes > maxExpandedPatternBytes-len(alternative) {
-			return compiledRule{}, fmt.Errorf("%w: expanded pattern exceeds resource limit", ErrLimitExceeded)
+	start := len(patterns)
+	if len(alternatives) == 0 {
+		item, err := compilePattern(pattern, opts.CaseInsensitive)
+		if err != nil {
+			return compiledRule{}, patterns, fmt.Errorf(
+				"%w: pattern %q: %w",
+				ErrInvalidPattern,
+				rule.Pattern,
+				err,
+			)
 		}
 
-		totalBytes += len(alternative)
+		patterns = append(patterns, item)
+	} else {
+		for _, alternative := range alternatives {
+			item, err := compilePattern(alternative, opts.CaseInsensitive)
+			if err != nil {
+				return compiledRule{}, patterns, fmt.Errorf(
+					"%w: pattern %q: %w",
+					ErrInvalidPattern,
+					rule.Pattern,
+					err,
+				)
+			}
+
+			patterns = append(patterns, item)
+		}
 	}
 
-	compiled := compiledRule{
+	return compiledRule{
+		patternStart: uint32(start),         //nolint:gosec // Bounded by maxRules * maxBraceExpansions.
+		patternEnd:   uint32(len(patterns)), //nolint:gosec // Bounded by maxRules * maxBraceExpansions.
 		action:       rule.Action,
-		alternatives: make([]compiledPattern, 0, len(patterns)),
-	}
-	for _, alternative := range patterns {
-		item, err := compilePattern(alternative, opts.CaseInsensitive)
-		if err != nil {
-			return compiledRule{}, fmt.Errorf("%w: pattern %q: %w", ErrInvalidPattern, rule.Pattern, err)
-		}
-
-		compiled.alternatives = append(compiled.alternatives, item)
-	}
-
-	return compiled, nil
+	}, patterns, nil
 }
 
 // normalizePatternEscapes converts escaped slashes to structural separators
 // and rejects unfinished escapes while preserving every other escape for the compiler.
 func normalizePatternEscapes(pattern string) (string, error) {
+	if strings.IndexByte(pattern, '\\') < 0 {
+		return pattern, nil
+	}
+
 	var out strings.Builder
 
 	out.Grow(len(pattern))
@@ -225,32 +252,16 @@ func compilePattern(pattern string, caseInsensitive bool) (compiledPattern, erro
 		}
 	}
 
-	return compiledPattern{
-		re:            re,
-		descendantRE:  descendantRE,
-		componentOnly: componentOnly,
-		dirOnly:       dirOnly,
-	}, nil
+	return compiledPattern{re: re, descendantRE: descendantRE}, nil
 }
 
 // matches reports whether a candidate path matches this pattern.
 func (p compiledPattern) matches(candidate string, isDir bool) bool {
-	if !p.dirOnly {
+	if p.descendantRE == nil {
 		return p.re.MatchString(candidate)
 	}
 
 	return (isDir && p.re.MatchString(candidate)) || p.descendantRE.MatchString(candidate)
-}
-
-// matches reports whether any alternative matches the candidate.
-func (r *compiledRule) matches(candidate string, isDir bool) bool {
-	for i := range r.alternatives {
-		if r.alternatives[i].matches(candidate, isDir) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // compileComponent converts one component glob into a regexp body.

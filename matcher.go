@@ -4,16 +4,14 @@
 
 package pathrules
 
-import (
-	"fmt"
-	"slices"
-)
+import "fmt"
 
 // Matcher evaluates path decisions against compiled ordered rules.
 type Matcher struct {
-	compiled        []compiledRule
-	defaultAction   Action
-	caseInsensitive bool
+	compiled        []compiledRule    // compiled preserves source rule order and provenance indices.
+	patterns        []compiledPattern // patterns stores alternatives referenced by compiled rules.
+	defaultAction   Action            // defaultAction is used when no rule matches.
+	caseInsensitive bool              // caseInsensitive enables ASCII folding for candidates.
 }
 
 // NewMatcher compiles ordered rules into matcher.
@@ -29,17 +27,21 @@ func NewMatcher(rules []Rule, opts MatcherOptions) (*Matcher, error) {
 	}
 
 	compiled := make([]compiledRule, 0, len(rules))
+	patterns := make([]compiledPattern, 0, len(rules))
+
 	for i, rule := range rules {
-		cr, err := compileRule(rule, opts)
+		cr, compiledPatterns, err := compileRule(rule, opts, patterns)
 		if err != nil {
 			return nil, fmt.Errorf("rule %d: %w", i, err)
 		}
 
 		compiled = append(compiled, cr)
+		patterns = compiledPatterns
 	}
 
 	return &Matcher{
 		compiled:        compiled,
+		patterns:        patterns,
 		defaultAction:   opts.DefaultAction,
 		caseInsensitive: opts.CaseInsensitive,
 	}, nil
@@ -98,9 +100,20 @@ func (m *Matcher) decideFolded(candidate string, isDir bool) MatchResult {
 
 	// Scan backward: the first hit found this way is the highest-index match,
 	// i.e. the last-match-wins winner, so it is safe to stop immediately.
-	for i := range slices.Backward(m.compiled) {
+	for i := len(m.compiled) - 1; i >= 0; i-- {
 		v := &m.compiled[i]
-		if !v.matches(candidate, isDir) {
+
+		matched := false
+
+		for j := v.patternStart; j < v.patternEnd; j++ {
+			if m.patterns[j].matches(candidate, isDir) {
+				matched = true
+
+				break
+			}
+		}
+
+		if !matched {
 			continue
 		}
 

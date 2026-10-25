@@ -31,6 +31,11 @@ func expandBraces(pattern string) ([]string, error) {
 		return []string{pattern}, nil
 	}
 
+	return expandBraceGroups(pattern, groups)
+}
+
+// expandBraceGroups checks resource limits and expands already parsed groups.
+func expandBraceGroups(pattern string, groups []braceGroup) ([]string, error) {
 	total := 1
 	for _, group := range groups {
 		if len(group.alts) > maxBraceExpansions/total {

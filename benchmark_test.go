@@ -47,31 +47,6 @@ func BenchmarkParseRules(b *testing.B) {
 	}
 }
 
-// BenchmarkParseRulesCustomPrefixes measures parsing with non-default prefixes.
-func BenchmarkParseRulesCustomPrefixes(b *testing.B) {
-	src := buildBenchmarkRulesSource()
-	src = strings.ReplaceAll(src, "#", ";;")
-	src = strings.ReplaceAll(src, "!", "~")
-	opts := ParseOptions{
-		CommentPrefix:  ";;",
-		NegationPrefix: "~",
-	}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		rules, err := ParseRulesString(src, opts)
-		if err != nil {
-			b.Fatal(err)
-		}
-
-		if len(rules) == 0 {
-			b.Fatal("empty rules")
-		}
-	}
-}
-
 // BenchmarkNewMatcher measures matcher construction for generated rules.
 func BenchmarkNewMatcher(b *testing.B) {
 	rules, err := ParseRulesString(buildBenchmarkRulesSource(), ParseOptions{})
@@ -176,11 +151,6 @@ func BenchmarkMatcherDecideBraceExpansion(b *testing.B) {
 func BenchmarkNewMatcherRuleStyles(b *testing.B) {
 	const styleRuleCount = 100
 
-	extensionRules, err := ExtensionRules(buildExtensionNames(styleRuleCount), ActionInclude)
-	if err != nil {
-		b.Fatal(err)
-	}
-
 	variants := []struct {
 		name  string
 		rules []Rule
@@ -188,7 +158,6 @@ func BenchmarkNewMatcherRuleStyles(b *testing.B) {
 		{"exact", buildExactRules(styleRuleCount)},
 		{"glob", buildGlobRules(styleRuleCount)},
 		{"regexp_heavy", buildRegexpHeavyRules(styleRuleCount)},
-		{"extension_list", extensionRules},
 	}
 
 	for _, v := range variants {
@@ -218,30 +187,26 @@ func BenchmarkMatcherDecideByPosition(b *testing.B) {
 		name string
 		path string
 	}{
-		{"match_first", "match_first.bin"},
-		{"match_middle", "match_middle.bin"},
 		{"match_last", "match_last.bin"},
 		{"no_match", "no_match.bin"},
 	}
 
-	for _, ruleCount := range []int{10, 100, 1000} {
-		m, err := NewMatcher(buildPositionalDecideRules(ruleCount), MatcherOptions{
-			DefaultAction: ActionInclude,
+	m, err := NewMatcher(buildPositionalDecideRules(1000), MatcherOptions{
+		DefaultAction: ActionInclude,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	for _, sc := range scenarios {
+		b.Run("rules_1000/"+sc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+
+			for i := 0; i < b.N; i++ {
+				benchDecisionSink, _ = m.Decide(sc.path, false)
+			}
 		})
-		if err != nil {
-			b.Fatal(err)
-		}
-
-		for _, sc := range scenarios {
-			b.Run(fmt.Sprintf("rules_%d/%s", ruleCount, sc.name), func(b *testing.B) {
-				b.ReportAllocs()
-				b.ResetTimer()
-
-				for i := 0; i < b.N; i++ {
-					benchDecisionSink, _ = m.Decide(sc.path, false)
-				}
-			})
-		}
 	}
 }
 
@@ -344,8 +309,6 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 			}
 		}
 
-		// benchCountSink stores benchmark counts to prevent dead-code elimination.
-
 		benchCountSink = included
 	}
 }
@@ -400,111 +363,36 @@ func BenchmarkProviderDecideInDirLoop(b *testing.B) {
 // so the final decision is a genuine cumulative merge across the chain
 // rather than only the deepest file mattering.
 func BenchmarkProviderDecideDeepChain(b *testing.B) {
-	for _, depth := range []int{8, 16, 32} {
-		b.Run(fmt.Sprintf("depth_%d", depth), func(b *testing.B) {
-			root := b.TempDir()
-			leafRelDir, leafName := buildDeepChainTree(b, root, depth)
-			leafRel := leafRelDir + "/" + leafName
+	const depth = 32
 
-			p, err := NewProvider(os.DirFS(root), ProviderOptions{
-				MatcherOptions: MatcherOptions{
-					DefaultAction: ActionInclude,
-				},
-			})
-			if err != nil {
-				b.Fatal(err)
-			}
-
-			// Warm directory matcher cache before timed loops.
-			if _, err := p.Decide(leafRel, false); err != nil {
-				b.Fatal(err)
-			}
-
-			b.Run("Decide", func(b *testing.B) {
-				b.ReportAllocs()
-				b.ResetTimer()
-
-				for i := 0; i < b.N; i++ {
-					res, err := p.Decide(leafRel, false)
-					if err != nil {
-						b.Fatal(err)
-					}
-
-					benchDecisionSink = res
-				}
-			})
-
-			b.Run("DecideInDir", func(b *testing.B) {
-				entries := []DirEntry{{Name: leafName}}
-
-				b.ReportAllocs()
-				b.ResetTimer()
-
-				for i := 0; i < b.N; i++ {
-					results, err := p.DecideInDir(leafRelDir, entries)
-					if err != nil {
-						b.Fatal(err)
-					}
-
-					benchDecisionSink = results[0]
-				}
-			})
-		})
-	}
-}
-
-// BenchmarkNewProviderBaseRules measures provider construction with base rules.
-func BenchmarkNewProviderBaseRules(b *testing.B) {
 	root := b.TempDir()
-	prepareProviderBenchTree(b, root)
+	leafRelDir, leafName := buildDeepChainTree(b, root, depth)
+	leafRel := leafRelDir + "/" + leafName
 
-	b.Run("empty", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; i < b.N; i++ {
-			p, err := NewProvider(os.DirFS(root), ProviderOptions{
-				RulesFileName: ".pboignore",
-				MatcherOptions: MatcherOptions{
-					DefaultAction: ActionInclude,
-				},
-			})
-			if err != nil {
-				b.Fatal(err)
-			}
-
-			if p == nil {
-				b.Fatal("nil provider")
-			}
-		}
+	p, err := NewProvider(os.DirFS(root), ProviderOptions{
+		MatcherOptions: MatcherOptions{
+			DefaultAction: ActionInclude,
+		},
 	})
+	if err != nil {
+		b.Fatal(err)
+	}
 
-	b.Run("non_empty", func(b *testing.B) {
-		baseRules := []Rule{
-			{Action: ActionInclude, Pattern: "*.paa"},
-			{Action: ActionExclude, Pattern: "*.tmp"},
+	if _, err := p.Decide(leafRel, false); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for i := 0; i < b.N; i++ {
+		res, err := p.Decide(leafRel, false)
+		if err != nil {
+			b.Fatal(err)
 		}
 
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; i < b.N; i++ {
-			p, err := NewProvider(os.DirFS(root), ProviderOptions{
-				RulesFileName: ".pboignore",
-				BaseRules:     baseRules,
-				MatcherOptions: MatcherOptions{
-					DefaultAction: ActionInclude,
-				},
-			})
-			if err != nil {
-				b.Fatal(err)
-			}
-
-			if p == nil {
-				b.Fatal("nil provider")
-			}
-		}
-	})
+		benchDecisionSink = res
+	}
 }
 
 // buildDeepChainTree creates a chain of depth nested directories,
@@ -595,27 +483,14 @@ func buildBraceRules(ruleCount int) []Rule {
 	return rules
 }
 
-// buildExtensionNames creates extension-based paths for benchmarks.
-func buildExtensionNames(count int) []string {
-	exts := make([]string, count)
-	for i := range exts {
-		exts[i] = fmt.Sprintf("ext%03d", i)
-	}
-
-	return exts
-}
-
 // buildPositionalDecideRules builds ruleCount exact-match filler rules
-// plus three distinct target rules at the first, middle, and last index,
-// so Decide benchmarks can isolate the cost of matching near either end of the compiled rule slice.
+// plus one target rule at the last index.
 func buildPositionalDecideRules(ruleCount int) []Rule {
 	rules := make([]Rule, ruleCount)
 	for i := range rules {
 		rules[i] = Rule{Action: ActionExclude, Pattern: fmt.Sprintf("filler_%04d.bin", i)}
 	}
 
-	rules[0] = Rule{Action: ActionExclude, Pattern: "match_first.bin"}
-	rules[ruleCount/2] = Rule{Action: ActionExclude, Pattern: "match_middle.bin"}
 	rules[ruleCount-1] = Rule{Action: ActionExclude, Pattern: "match_last.bin"}
 
 	return rules
