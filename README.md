@@ -25,17 +25,25 @@ go get github.com/woozymasta/pathrules
 ## Quick Start
 
 ```go
-rules, _ := pathrules.ParseRulesString(`
+rules, err := pathrules.ParseRulesString(`
 *.tmp
 !keep.tmp
 `, pathrules.ParseOptions{})
+if err != nil {
+	return err
+}
 
-m, _ := pathrules.NewMatcher(rules, pathrules.MatcherOptions{
-    DefaultAction: pathrules.ActionInclude,
+m, err := pathrules.NewMatcher(rules, pathrules.MatcherOptions{
+	DefaultAction: pathrules.ActionInclude,
 })
+if err != nil {
+	return err
+}
 
-_, _ = m.Included("keep.tmp", false) // true
-_, _ = m.Included("a.tmp", false)    // false
+_, err = m.Included("keep.tmp", false)
+if err != nil {
+	return err
+}
 ```
 
 ## Custom Parse Options
@@ -47,20 +55,33 @@ The default mapping
 inverting it gives an allow-list where plain lines include and `!` excludes:
 
 ```go
-rules, _ := pathrules.ParseRulesString(`
-*.c
-!*.tmp
-`, pathrules.ParseOptions{
-    PlainAction:   pathrules.ActionInclude,
-    NegatedAction: pathrules.ActionExclude,
+rules, err := pathrules.ParseRulesLines([]string{"*.c", "!*.tmp"}, pathrules.ParseOptions{
+	PlainAction:   pathrules.ActionInclude,
+	NegatedAction: pathrules.ActionExclude,
 })
+if err != nil {
+	return err
+}
+matcher, err := pathrules.NewMatcher(rules, pathrules.MatcherOptions{
+	DefaultAction: pathrules.ActionExclude,
+})
+if err != nil {
+	return err
+}
+_, err = matcher.Included("main.c", false)
+if err != nil {
+	return err
+}
 ```
+
+Each element is one physical line; parse errors report its one-based position.
+Comments and blank lines are omitted, so `MatchResult.RuleIndex` indexes the
+compact parsed rules. Keep `rules` to display the winning pattern.
 
 Other `ParseOptions` fields: `DisableNegation`
 (treat `!` as a literal character instead of a prefix),
 `CommentPrefix`/`NegationPrefix` (custom tokens instead of `#`/`!`),
 `KeepTrailingSpaces` (skip trailing-space trimming).
-Use `ParseRulesLines` when rules are already split into lines.
 
 ## Brace Alternation
 
@@ -115,6 +136,10 @@ contain empty, `.` or `..` components, or contain NUL.
 Invalid candidates return `ErrInvalidPath`
 from `Decide`, `Included` and `Excluded`.
 
+Unlike Git, malformed patterns return errors. Directory-only rules match
+descendants during direct decisions; pathrules does not implement Git's
+directory-pruning behavior.
+
 `MatcherOptions.CaseInsensitive` folds only ASCII letters.
 It is false by default on every platform;
 non-ASCII case variants remain distinct.
@@ -143,11 +168,16 @@ _ = ok
 `Provider` reads rules through `fs.FS`. Reuse it for one stable directory walk;
 `ForDir` prepares repeated decisions in one directory,
 and `DecideInDir` handles one-off batches.
+Priority is override rules, deepest directory file to root, base rules, then
+the default. The Provider caches files, misses and errors; create another to
+observe filesystem changes. `MatchResult.Source`, `RulesFile` and `RuleIndex`
+identify the winning layer, file and compact rule index.
 
 `os.DirFS` follows symlinks.
 For a rooted backend, callers on Go 1.24+
 can use `os.OpenRoot(...).FS()` and close the root themselves;
 `Provider` does not own the supplied filesystem.
+Matching is a filter, not extraction or authorization validation.
 
 ## Extensions Helper
 

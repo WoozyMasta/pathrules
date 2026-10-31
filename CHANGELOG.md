@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning][].
   and includes physical line numbers in malformed-line errors.
 * Action and rule-source values use strict lowercase text tokens
   in JSON and text encoding.
+* Adjacent recursive `**` components match
+  without introducing an extra separator.
 * Provider now uses `fs.FS` with explicit override,
   directory and base policy layers;
   `ForDir` prepares decisions without later filesystem access.

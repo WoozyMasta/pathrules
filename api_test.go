@@ -13,6 +13,76 @@ import (
 	"testing"
 )
 
+// ExampleParseRulesLines shows default ignore and inverted allow-list actions.
+func ExampleParseRulesLines() {
+	ignoreRules, err := ParseRulesLines([]string{"*.tmp", "!keep.tmp"}, ParseOptions{})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	ignore, err := NewMatcher(ignoreRules, MatcherOptions{DefaultAction: ActionInclude})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	keep, err := ignore.Included("keep.tmp", false)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	drop, err := ignore.Included("drop.tmp", false)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Printf("ignore: keep=%t drop=%t\n", keep, drop)
+
+	allowRules, err := ParseRulesLines([]string{"*.md"}, ParseOptions{
+		PlainAction:   ActionInclude,
+		NegatedAction: ActionExclude,
+	})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	allow, err := NewMatcher(allowRules, MatcherOptions{DefaultAction: ActionExclude})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	markdown, err := allow.Included("README.md", false)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	image, err := allow.Included("image.png", false)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Printf("allow-list: markdown=%t image=%t\n", markdown, image)
+
+	// Output:
+	// ignore: keep=true drop=false
+	// allow-list: markdown=true image=false
+}
+
 // TestActionAndRuleSourceTextAndJSON verifies canonical enum serialization.
 func TestActionAndRuleSourceTextAndJSON(t *testing.T) {
 	t.Parallel()

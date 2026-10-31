@@ -16,11 +16,16 @@ Basic flow:
   - Optionally enable brace alternation patterns like `*.{md,txt}`
     with [MatcherOptions.EnableBraceExpansion]; it is disabled by default.
   - Backslash escapes the next code point in patterns, including metacharacters.
+  - [MatcherOptions.CaseInsensitive] folds ASCII letters only and is disabled by default.
   - Quote literal patterns with [QuotePattern] or build extension rules with [ExtensionRules].
   - Compile a matcher with [NewMatcher].
-  - Get decisions with [Matcher.Decide], [Matcher.Included], or [Matchr.Excluded].
+  - Get decisions with [Matcher.Decide], [Matcher.Included], or [Matcher.Excluded].
     These methods validate candidate paths and may reject non-canonical paths.
     [MatchResult] reports the action and winning-rule provenance.
+
+[ParseRulesLines] takes one physical rule per element and reports one-based element positions in errors.
+Comments and blank lines are omitted from parsed rules, so [MatchResult.RuleIndex] is a compact index.
+Keep the returned []Rule to show the winning pattern.
 
 For hierarchical policies, [Provider] loads and caches parent-directory rules,
 then combines them with base and override rules.

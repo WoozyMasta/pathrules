@@ -6,10 +6,12 @@ package pathrules
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
+	"errors"
+	"io/fs"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"unicode/utf8"
 )
 
 const (
@@ -123,20 +125,22 @@ func FuzzNewMatcher(f *testing.F) {
 	})
 }
 
-// FuzzMatcherDecide feeds arbitrary rule text, path, and isDir combinations through Matcher.Decide
-// and checks the documented MatchResult invariants.
+// FuzzMatcherDecide checks Matcher.Decide against an independent bounded glob reference.
 func FuzzMatcherDecide(f *testing.F) {
-	f.Add("*.tmp\n!keep.tmp\n", "keep.tmp", false)
-	f.Add("build/\n!build/keep.txt\n", "build/keep.txt", false)
-	f.Add("/config/*.cpp\n", "config/server.cpp", false)
-	f.Add("", "any/path.txt", true)
-	f.Add("file[0-2].txt\n", `src\MAIN.CPP`, false)
+	f.Add("*.tmp\n!keep.tmp\n", "keep.tmp", false, false)
+	f.Add("build/\n!build/keep.txt\n", "build/keep.txt", false, false)
+	f.Add("/config/*.cpp\n", "config/server.cpp", false, true)
+	f.Add("**/docs/?é.txt\n", "x/docs/aé.txt", false, false)
+	f.Add("**/docs/**/keep.txt\n", "docs/a/keep.txt", false, false)
+	f.Add("a/?/b\n", "a/\n/b", false, false)
+	f.Add("file[0-2].txt\n", `src\MAIN.CPP`, false, false)
+	f.Add("/README{,.md}\n", "README.MD", false, true)
 
 	for _, s := range fuzzGarbageSeeds {
-		f.Add(s, fuzzGarbagePath, false)
+		f.Add(s, fuzzGarbagePath, false, false)
 	}
 
-	f.Fuzz(func(t *testing.T, ruleText string, path string, isDir bool) {
+	f.Fuzz(func(t *testing.T, ruleText string, path string, isDir, caseInsensitive bool) {
 		if len(ruleText) > fuzzMaxRuleTextLen || len(path) > fuzzMaxPathLen {
 			t.Skip("input too large for fuzz budget")
 		}
@@ -150,7 +154,11 @@ func FuzzMatcherDecide(f *testing.F) {
 			t.Skip("too many rules for fuzz budget")
 		}
 
-		m, err := NewMatcher(rules, MatcherOptions{DefaultAction: ActionInclude})
+		m, err := NewMatcher(rules, MatcherOptions{
+			DefaultAction:        ActionInclude,
+			CaseInsensitive:      caseInsensitive,
+			EnableBraceExpansion: strings.Contains(ruleText, "{"),
+		})
 		if err != nil {
 			return
 		}
@@ -158,6 +166,13 @@ func FuzzMatcherDecide(f *testing.F) {
 		res, err := m.Decide(path, isDir)
 		if err != nil {
 			return
+		}
+
+		if fuzzReferencePath(path) && fuzzReferenceRules(rules) {
+			want := fuzzReferenceDecision(rules, path, isDir, caseInsensitive, ActionInclude)
+			if res != want {
+				t.Fatalf("Decide(%q, %v) = %+v, reference = %+v", path, isDir, res, want)
+			}
 		}
 
 		if res.RuleIndex < -1 {
@@ -224,6 +239,7 @@ func FuzzExpandBraces(f *testing.F) {
 // and checks it never panics and respects the same MatchResult invariants as Matcher.Decide.
 func FuzzProviderDecide(f *testing.F) {
 	f.Add("*.tmp\n", "!keep.tmp\n", "keep.tmp")
+	f.Add("# root\n*.tmp", "!other.tmp\n# skipped\n!keep.tmp", "keep.tmp")
 	f.Add("build/\n", "", "build/a.txt")
 	f.Add("", "", "../escape.txt")
 	f.Add("", "", "/etc/passwd")
@@ -240,40 +256,360 @@ func FuzzProviderDecide(f *testing.F) {
 			t.Skip("input too large for fuzz budget")
 		}
 
-		root := t.TempDir()
-		if err := os.WriteFile(filepath.Join(root, defaultRulesFileName), []byte(rootRules), 0o600); err != nil {
-			t.Fatalf("WriteFile root rules: %v", err)
-		}
-
-		subDir := filepath.Join(root, "sub")
-		if err := os.MkdirAll(subDir, 0o750); err != nil {
-			t.Fatalf("MkdirAll: %v", err)
-		}
-
-		if err := os.WriteFile(filepath.Join(subDir, defaultRulesFileName), []byte(subRules), 0o600); err != nil {
-			t.Fatalf("WriteFile sub rules: %v", err)
-		}
-
-		p, err := NewProvider(os.DirFS(root), ProviderOptions{
+		p, err := NewProvider(fstest.MapFS{
+			defaultRulesFileName:          &fstest.MapFile{Data: []byte(rootRules)},
+			"sub/" + defaultRulesFileName: &fstest.MapFile{Data: []byte(subRules)},
+		}, ProviderOptions{
 			MatcherOptions: MatcherOptions{DefaultAction: ActionInclude},
 		})
 		if err != nil {
 			return
 		}
 
-		res, err := p.Decide(relPath, false)
-		if err != nil {
-			// Malformed rule content or an invalid virtual path
-			// are expected normal errors, not panics.
-			return
-		}
-
-		if res.RuleIndex < -1 {
-			t.Fatalf("RuleIndex=%d, want >= -1", res.RuleIndex)
-		}
-
-		if !res.Matched() && res.RuleIndex != -1 {
-			t.Fatalf("Matched=false but RuleIndex=%d, want -1", res.RuleIndex)
-		}
+		compareProviderDecisions(t, p, relPath)
 	})
+}
+
+// fuzzReferenceRules supports UTF-8 literals, *, ?, and whole-component **.
+// It excludes classes, escapes and braces;
+// references are limited to 16 rules of at most 64 bytes each,
+// with candidate paths limited to 128 bytes.
+func fuzzReferenceRules(rules []Rule) bool {
+	if len(rules) > 16 {
+		return false
+	}
+
+	for _, rule := range rules {
+		if rule.Action != ActionInclude && rule.Action != ActionExclude {
+			return false
+		}
+
+		pattern := rule.Pattern
+		if len(pattern) > 64 || !utf8.ValidString(pattern) ||
+			strings.ContainsAny(pattern, "\\[]{}\x00\r\n") {
+			return false
+		}
+
+		body := strings.TrimPrefix(pattern, "/")
+		body = strings.TrimSuffix(body, "/")
+
+		if body == "" {
+			return false
+		}
+
+		for _, component := range strings.Split(body, "/") {
+			if component == "" || component == "." || component == ".." {
+				return false
+			}
+
+			if strings.Contains(component, "**") && component != "**" {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// fuzzReferencePath checks the bounded reference grammar for candidate paths.
+func fuzzReferencePath(candidate string) bool {
+	return len(candidate) <= 128 && fuzzValidPath(candidate)
+}
+
+// fuzzValidPath checks canonical virtual path syntax without a reference-cost limit.
+func fuzzValidPath(candidate string) bool {
+	if !utf8.ValidString(candidate) || candidate == "" || strings.ContainsRune(candidate, 0) {
+		return false
+	}
+
+	for _, component := range strings.Split(candidate, "/") {
+		if component == "" || component == "." || component == ".." {
+			return false
+		}
+	}
+
+	return true
+}
+
+// fuzzReferenceDecision applies the reference rules in source order.
+func fuzzReferenceDecision(rules []Rule, candidate string, isDir, fold bool, defaultAction Action) MatchResult {
+	result := MatchResult{
+		RuleIndex: -1,
+		Action:    defaultAction,
+		Source:    SourceNone,
+	}
+
+	for i, rule := range rules {
+		if fuzzReferenceRule(rule.Pattern, candidate, isDir, fold) {
+			result = MatchResult{
+				RuleIndex: i,
+				Action:    rule.Action,
+				Source:    SourceMatcher,
+			}
+		}
+	}
+
+	return result
+}
+
+// fuzzReferenceRule evaluates one anchored or basename rule and its directories.
+func fuzzReferenceRule(pattern, candidate string, isDir, fold bool) bool {
+	anchored := strings.HasPrefix(pattern, "/") || strings.Contains(strings.Trim(pattern, "/"), "/")
+	dirOnly := strings.HasSuffix(pattern, "/")
+	pattern = strings.Trim(pattern, "/")
+	patterns := strings.Split(pattern, "/")
+	paths := strings.Split(candidate, "/")
+
+	if fold {
+		for i := range patterns {
+			patterns[i] = fuzzASCIILower(patterns[i])
+		}
+
+		for i := range paths {
+			paths[i] = fuzzASCIILower(paths[i])
+		}
+	}
+
+	for end := 1; end <= len(paths); end++ {
+		if dirOnly && end == len(paths) && !isDir {
+			continue
+		}
+
+		if !dirOnly && end != len(paths) {
+			continue
+		}
+
+		start, stop := 0, 1
+		if !anchored && len(patterns) == 1 {
+			start, stop = end-1, end
+		}
+
+		for ; start < stop; start++ {
+			if fuzzMatchComponents(patterns, paths[start:end]) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// fuzzMatchComponents matches path components, including recursive **.
+func fuzzMatchComponents(patterns, paths []string) bool {
+	type state struct{ pattern, path int }
+
+	memo := make(map[state]bool)
+	seen := make(map[state]bool)
+
+	var match func(int, int) bool
+
+	match = func(pi, si int) bool {
+		key := state{pi, si}
+		if seen[key] {
+			return memo[key]
+		}
+
+		seen[key] = true
+		ok := false
+
+		switch {
+		case pi == len(patterns):
+			ok = si == len(paths)
+
+		case patterns[pi] == "**":
+			if pi == len(patterns)-1 {
+				ok = si < len(paths) && (match(pi+1, si+1) || match(pi, si+1))
+			} else {
+				ok = match(pi+1, si) || (si < len(paths) && match(pi, si+1))
+			}
+
+		case si < len(paths):
+			ok = fuzzMatchComponent(patterns[pi], paths[si]) && match(pi+1, si+1)
+		}
+
+		memo[key] = ok
+
+		return ok
+	}
+
+	return match(0, 0)
+}
+
+// fuzzMatchComponent matches literals, * and ? by rune using memoized search.
+func fuzzMatchComponent(pattern, candidate string) bool {
+	p, s := []rune(pattern), []rune(candidate)
+
+	type state struct{ pattern, path int }
+
+	memo := make(map[state]bool)
+	seen := make(map[state]bool)
+
+	var match func(int, int) bool
+
+	match = func(pi, si int) bool {
+		key := state{pi, si}
+		if seen[key] {
+			return memo[key]
+		}
+
+		seen[key] = true
+		ok := false
+
+		switch {
+		case pi == len(p):
+			ok = si == len(s)
+
+		case p[pi] == '*':
+			ok = match(pi+1, si) || (si < len(s) && match(pi, si+1))
+
+		case si < len(s) && (p[pi] == '?' || p[pi] == s[si]):
+			ok = match(pi+1, si+1)
+		}
+
+		memo[key] = ok
+
+		return ok
+	}
+
+	return match(0, 0)
+}
+
+// fuzzASCIILower folds ASCII letters for the independent reference matcher.
+func fuzzASCIILower(value string) string {
+	bytes := []byte(value)
+	for i, char := range bytes {
+		if char >= 'A' && char <= 'Z' {
+			bytes[i] += 'a' - 'A'
+		}
+	}
+
+	return string(bytes)
+}
+
+// compareProviderDecisions checks single, prepared and batch Provider parity.
+func compareProviderDecisions(t *testing.T, p *Provider, name string) {
+	t.Helper()
+
+	if strings.Contains(name, "/") {
+		if !fuzzValidPath(name) {
+			_, pathErr := p.Decide(name, false)
+			if !errors.Is(pathErr, ErrInvalidPath) {
+				t.Fatalf("invalid candidate %q error=%v, want ErrInvalidPath", name, pathErr)
+			}
+		}
+
+		prepared, err := p.ForDir(".")
+		if err == nil {
+			_, preparedErr := prepared.Decide(name, false)
+			_, batchErr := p.DecideInDir(".", []DirEntry{{Name: name}})
+
+			if !sameProviderError(preparedErr, batchErr) ||
+				!errors.Is(preparedErr, ErrInvalidEntryName) {
+				t.Fatalf(
+					"invalid-entry error parity for %q: prepared=%v batch=%v",
+					name, preparedErr, batchErr,
+				)
+			}
+		}
+
+		name = "file.txt"
+	} else if name == "" || name == "." || name == ".." ||
+		strings.ContainsRune(name, 0) || !utf8.ValidString(name) {
+		checkProviderErrorParity(t, p, name)
+
+		name = "file.txt"
+	}
+
+	single, singleErr := p.Decide("sub/"+name, false)
+	prepared, prepareErr := p.ForDir("sub")
+	batch, batchErr := p.DecideInDir("sub", []DirEntry{{Name: name}})
+
+	if prepareErr != nil {
+		if !sameProviderError(singleErr, prepareErr) || !sameProviderError(singleErr, batchErr) {
+			t.Fatalf(
+				"provider error parity: single=%v prepared=%v batch=%v",
+				singleErr, prepareErr, batchErr,
+			)
+		}
+
+		return
+	}
+
+	preparedResult, preparedErr := prepared.Decide(name, false)
+	if singleErr != nil || preparedErr != nil || batchErr != nil {
+		if !sameProviderError(singleErr, preparedErr) || !sameProviderError(singleErr, batchErr) {
+			t.Fatalf(
+				"provider error parity: single=%v prepared=%v batch=%v",
+				singleErr, preparedErr, batchErr,
+			)
+		}
+
+		return
+	}
+
+	if len(batch) != 1 || single != preparedResult || single != batch[0] {
+		t.Fatalf(
+			"provider parity: single=%+v prepared=%+v batch=%+v",
+			single, preparedResult, batch,
+		)
+	}
+
+	if single.RuleIndex < -1 || (!single.Matched() && single.RuleIndex != -1) {
+		t.Fatalf("invalid provider provenance: %+v", single)
+	}
+}
+
+// checkProviderErrorParity compares errors for invalid candidate and entry names.
+func checkProviderErrorParity(t *testing.T, p *Provider, name string) {
+	t.Helper()
+
+	_, singleErr := p.Decide(name, false)
+
+	prepared, prepareErr := p.ForDir(".")
+	if prepareErr != nil {
+		return
+	}
+
+	_, preparedErr := prepared.Decide(name, false)
+	_, batchErr := p.DecideInDir(".", []DirEntry{{Name: name}})
+
+	if !sameProviderError(singleErr, preparedErr) || !sameProviderError(singleErr, batchErr) {
+		t.Fatalf(
+			"invalid-input error parity for %q: single=%v prepared=%v batch=%v",
+			name,
+			singleErr,
+			preparedErr,
+			batchErr,
+		)
+	}
+}
+
+// sameProviderError compares sentinel categories without depending on messages.
+func sameProviderError(a, b error) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+
+	if isInvalidProviderName(a) || isInvalidProviderName(b) {
+		return isInvalidProviderName(a) && isInvalidProviderName(b)
+	}
+
+	for _, target := range []error{
+		ErrInvalidPath,
+		ErrInvalidEntryName,
+		ErrInvalidRule,
+		ErrInvalidPattern,
+		ErrLimitExceeded,
+	} {
+		if errors.Is(a, target) || errors.Is(b, target) {
+			return errors.Is(a, target) && errors.Is(b, target)
+		}
+	}
+
+	return errors.Is(a, fs.ErrNotExist) == errors.Is(b, fs.ErrNotExist)
+}
+
+// isInvalidProviderName groups candidate and entry validation errors.
+func isInvalidProviderName(err error) bool {
+	return errors.Is(err, ErrInvalidPath) || errors.Is(err, ErrInvalidEntryName)
 }

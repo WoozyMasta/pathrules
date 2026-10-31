@@ -176,14 +176,27 @@ func compilePattern(pattern string, caseInsensitive bool) (compiledPattern, erro
 	}
 
 	components := strings.Split(pattern, "/")
+	componentOnly := !anchored && len(components) == 1
+	// Adjacent recursive components are one component expression semantically.
+	componentCount := 0
+	for _, component := range components {
+		if isDoubleStarComponent(component) && componentCount > 0 &&
+			isDoubleStarComponent(components[componentCount-1]) {
+			continue
+		}
+
+		components[componentCount] = component
+		componentCount++
+	}
+
+	components = components[:componentCount]
+
 	for _, component := range components {
 		literal, isLiteral := literalComponent(component)
 		if isLiteral && (literal == "." || literal == "..") {
 			return compiledPattern{}, fmt.Errorf("dot path component %q", literal)
 		}
 	}
-
-	componentOnly := !anchored && len(components) == 1
 
 	var body strings.Builder
 
@@ -200,7 +213,7 @@ func compilePattern(pattern string, caseInsensitive bool) (compiledPattern, erro
 			case i == len(components)-1 && i > 0:
 				body.WriteString(`(?:/[^/]+)+`)
 
-			case len(components) == 1 && anchored:
+			case len(components) == 1 && (anchored || !componentOnly):
 				body.WriteString(`[^/]+(?:/[^/]+)*`)
 
 			case i > 0:
