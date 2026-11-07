@@ -28,6 +28,12 @@ var (
 	benchCountSink int
 )
 
+// benchmarkPath pairs one root-relative candidate with its known filesystem kind.
+type benchmarkPath struct {
+	path  string // slash-separated path passed to Matcher or Provider.Decide.
+	isDir bool   // candidate kind supplied to the decision API.
+}
+
 // BenchmarkParseRules measures parsing generated rule sources.
 func BenchmarkParseRules(b *testing.B) {
 	src := buildBenchmarkRulesSource()
@@ -88,125 +94,41 @@ func BenchmarkMatcherDecide(b *testing.B) {
 	}
 
 	paths := benchmarkPaths()
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		benchDecisionSink, _ = m.Decide(paths[i%len(paths)], false)
-	}
-}
-
-// BenchmarkNewMatcherBraceExpansion measures the EnableBraceExpansion cost
-// added on top of BenchmarkNewMatcher:
-// same rule shapes, but every rule pattern carries a 3-alternative brace group.
-func BenchmarkNewMatcherBraceExpansion(b *testing.B) {
-	rules := buildBraceRules(benchRuleCount)
-
-	opts := MatcherOptions{
-		DefaultAction:        ActionInclude,
-		EnableBraceExpansion: true,
-	}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		m, err := NewMatcher(rules, opts)
-		if err != nil {
+	for _, candidate := range paths {
+		if _, err := m.Decide(candidate.path, candidate.isDir); err != nil {
 			b.Fatal(err)
 		}
-
-		if m == nil {
-			b.Fatal("nil matcher")
-		}
 	}
-}
-
-// BenchmarkMatcherDecideBraceExpansion measures the EnableBraceExpansion
-// cost added on top of BenchmarkMatcherDecide:
-// same rule/path shapes, but every rule pattern carries a 3-alternative brace group.
-func BenchmarkMatcherDecideBraceExpansion(b *testing.B) {
-	rules := buildBraceRules(benchRuleCount)
-
-	m, err := NewMatcher(rules, MatcherOptions{
-		DefaultAction:        ActionInclude,
-		EnableBraceExpansion: true,
-	})
-	if err != nil {
-		b.Fatal(err)
-	}
-
-	paths := benchmarkPaths()
 
 	b.ReportAllocs()
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		benchDecisionSink, _ = m.Decide(paths[i%len(paths)], false)
+		candidate := paths[i%len(paths)]
+		benchDecisionSink, _ = m.Decide(candidate.path, candidate.isDir)
 	}
 }
 
-// BenchmarkNewMatcherRuleStyles compares matcher construction across rule styles.
-func BenchmarkNewMatcherRuleStyles(b *testing.B) {
-	const styleRuleCount = 100
-
-	variants := []struct {
-		name  string
-		rules []Rule
-	}{
-		{"exact", buildExactRules(styleRuleCount)},
-		{"glob", buildGlobRules(styleRuleCount)},
-		{"regexp_heavy", buildRegexpHeavyRules(styleRuleCount)},
-	}
-
-	for _, v := range variants {
-		b.Run(v.name, func(b *testing.B) {
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for i := 0; i < b.N; i++ {
-				m, err := NewMatcher(v.rules, MatcherOptions{
-					DefaultAction: ActionInclude,
-				})
-				if err != nil {
-					b.Fatal(err)
-				}
-
-				if m == nil {
-					b.Fatal("nil matcher")
-				}
-			}
-		})
-	}
-}
-
-// BenchmarkMatcherDecideByPosition measures matches at different rule positions.
-func BenchmarkMatcherDecideByPosition(b *testing.B) {
-	scenarios := []struct {
-		name string
-		path string
-	}{
-		{"match_last", "match_last.bin"},
-		{"no_match", "no_match.bin"},
-	}
-
-	m, err := NewMatcher(buildPositionalDecideRules(1000), MatcherOptions{
+// BenchmarkMatcherDecide1000RulesNoMatch measures a full scan without a rule match.
+func BenchmarkMatcherDecide1000RulesNoMatch(b *testing.B) {
+	m, err := NewMatcher(buildNoMatchRules(1000), MatcherOptions{
 		DefaultAction: ActionInclude,
 	})
 	if err != nil {
 		b.Fatal(err)
 	}
 
-	for _, sc := range scenarios {
-		b.Run("rules_1000/"+sc.name, func(b *testing.B) {
-			b.ReportAllocs()
-			b.ResetTimer()
+	const path = "no_match.bin"
 
-			for i := 0; i < b.N; i++ {
-				benchDecisionSink, _ = m.Decide(sc.path, false)
-			}
-		})
+	if _, err := m.Decide(path, false); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for i := 0; i < b.N; i++ {
+		benchDecisionSink, _ = m.Decide(path, false)
 	}
 }
 
@@ -227,46 +149,20 @@ func BenchmarkProviderDecideCached(b *testing.B) {
 
 	paths := benchmarkPaths()
 
-	// Warm provider cache before timed loop.
-	for i := 0; i < len(paths) && i < 64; i++ {
-		_, _ = p.Decide(paths[i], false)
+	// Warm every directory key used by the timed path cycle.
+	for _, candidate := range paths {
+		if _, err := p.Decide(candidate.path, candidate.isDir); err != nil {
+			b.Fatal(err)
+		}
 	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		res, err := p.Decide(paths[i%len(paths)], false)
-		if err != nil {
-			b.Fatal(err)
-		}
+		candidate := paths[i%len(paths)]
 
-		benchDecisionSink = res
-	}
-}
-
-// BenchmarkProviderDecideCold measures decisions with a newly created provider.
-func BenchmarkProviderDecideCold(b *testing.B) {
-	root := b.TempDir()
-	prepareProviderBenchTree(b, root)
-
-	paths := benchmarkPaths()
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		p, err := NewProvider(os.DirFS(root), ProviderOptions{
-			RulesFileName: ".pboignore",
-			MatcherOptions: MatcherOptions{
-				DefaultAction: ActionInclude,
-			},
-		})
-		if err != nil {
-			b.Fatal(err)
-		}
-
-		res, err := p.Decide(paths[i%len(paths)], false)
+		res, err := p.Decide(candidate.path, candidate.isDir)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -291,6 +187,9 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 	}
 
 	entries := benchmarkDirEntriesList(benchDirEntries)
+	if _, err := p.DecideInDir("assets/group_007", entries); err != nil {
+		b.Fatal(err)
+	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -305,49 +204,6 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 
 		for j := range results {
 			if results[j].Included() {
-				included++
-			}
-		}
-
-		benchCountSink = included
-	}
-}
-
-// BenchmarkProviderDecideInDirLoop measures per-entry decisions for a directory.
-func BenchmarkProviderDecideInDirLoop(b *testing.B) {
-	root := b.TempDir()
-	prepareProviderBenchTree(b, root)
-
-	p, err := NewProvider(os.DirFS(root), ProviderOptions{
-		RulesFileName: ".pboignore",
-		MatcherOptions: MatcherOptions{
-			DefaultAction: ActionInclude,
-		},
-	})
-	if err != nil {
-		b.Fatal(err)
-	}
-
-	entries := benchmarkDirEntriesList(benchDirEntries)
-	paths := make([]string, len(entries))
-
-	for i := range entries {
-		paths[i] = "assets/group_007/" + entries[i].Name
-	}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		included := 0
-
-		for j := range paths {
-			res, err := p.Decide(paths[j], entries[j].IsDir)
-			if err != nil {
-				b.Fatal(err)
-			}
-
-			if res.Included() {
 				included++
 			}
 		}
@@ -438,65 +294,17 @@ func buildDeepChainTree(b *testing.B, root string, depth int) (relDir string, le
 	return strings.Join(names, "/"), leaf
 }
 
-// buildExactRules creates exact-match rules for benchmarks.
-func buildExactRules(ruleCount int) []Rule {
-	rules := make([]Rule, ruleCount)
-	for i := range rules {
-		rules[i] = Rule{Action: ActionExclude, Pattern: fmt.Sprintf("path/to/file_%04d.bin", i)}
-	}
-
-	return rules
-}
-
-// buildGlobRules creates glob rules for benchmarks.
-func buildGlobRules(ruleCount int) []Rule {
-	rules := make([]Rule, ruleCount)
-	for i := range rules {
-		rules[i] = Rule{Action: ActionExclude, Pattern: fmt.Sprintf("assets/group_%03d/*.paa", i%37)}
-	}
-
-	return rules
-}
-
-// buildRegexpHeavyRules creates regexp-heavy rules for benchmarks.
-func buildRegexpHeavyRules(ruleCount int) []Rule {
-	rules := make([]Rule, ruleCount)
-	for i := range rules {
-		if i%2 == 0 {
-			rules[i] = Rule{Action: ActionExclude, Pattern: fmt.Sprintf("data/file_%03d_[0-9].bin", i%53)}
-		} else {
-			rules[i] = Rule{Action: ActionInclude, Pattern: fmt.Sprintf("assets/**/group_%03d/*.paa", i%29)}
-		}
-	}
-
-	return rules
-}
-
-// buildBraceRules builds ruleCount rules, each carrying a 3-alternative brace group,
-// for EnableBraceExpansion benchmarks.
-func buildBraceRules(ruleCount int) []Rule {
-	rules := make([]Rule, ruleCount)
-	for i := range rules {
-		rules[i] = Rule{Action: ActionExclude, Pattern: fmt.Sprintf("assets/group_%03d/*.{paa,p3d,rvmat}", i%37)}
-	}
-
-	return rules
-}
-
-// buildPositionalDecideRules builds ruleCount exact-match filler rules
-// plus one target rule at the last index.
-func buildPositionalDecideRules(ruleCount int) []Rule {
+// buildNoMatchRules creates exact-match rules unrelated to the benchmark path.
+func buildNoMatchRules(ruleCount int) []Rule {
 	rules := make([]Rule, ruleCount)
 	for i := range rules {
 		rules[i] = Rule{Action: ActionExclude, Pattern: fmt.Sprintf("filler_%04d.bin", i)}
 	}
 
-	rules[ruleCount-1] = Rule{Action: ActionExclude, Pattern: "match_last.bin"}
-
 	return rules
 }
 
-// buildBenchmarkRulesSource creates textual rule input for benchmarks.
+// buildBenchmarkRulesSource creates mixed textual rule input for benchmarks.
 func buildBenchmarkRulesSource() string {
 	var sb strings.Builder
 
@@ -505,11 +313,16 @@ func buildBenchmarkRulesSource() string {
 	sb.WriteString("# bench rules\n")
 	sb.WriteString("*.tmp\n")
 	sb.WriteString("!keep.tmp\n")
+	sb.WriteString("assets/group_007/**\n")
+	sb.WriteString("!assets/group_007/keep_*.paa\n")
+	sb.WriteString("/scripts/module_010/*.c\n")
+	sb.WriteString("build_003/\n")
+	sb.WriteString("!docs/section_000/**/*.md\n")
 
-	for i := range benchRuleCount {
-		switch i % 6 {
+	for i := 7; i < benchRuleCount; i++ {
+		switch i % 8 {
 		case 0:
-			_, _ = fmt.Fprintf(&sb, "assets/group_%03d/**\n", i%37)
+			_, _ = fmt.Fprintf(&sb, "assets/group_%03d/**/*.paa\n", i%37)
 
 		case 1:
 			_, _ = fmt.Fprintf(&sb, "!assets/group_%03d/keep_*.paa\n", i%37)
@@ -521,42 +334,73 @@ func buildBenchmarkRulesSource() string {
 			_, _ = fmt.Fprintf(&sb, "build_%03d/\n", i%29)
 
 		case 4:
-			_, _ = fmt.Fprintf(&sb, "data/file_%03d_[0-9].bin\n", i%53)
+			_, _ = fmt.Fprintf(&sb, "data/class_[0-9][0-9]/file_%03d_[0-9].bin\n", i%53)
+
+		case 5:
+			_, _ = fmt.Fprintf(&sb, "!docs/section_%03d/**/*.md\n", i%41)
+
+		case 6:
+			_, _ = fmt.Fprintf(&sb, "NOTICE_%03d.txt\n", i%23)
 
 		default:
-			_, _ = fmt.Fprintf(&sb, "!docs/section_%03d/**/*.md\n", i%41)
+			_, _ = fmt.Fprintf(&sb, "docs/section_%03d/\n", i%41)
 		}
 	}
 
 	return sb.String()
 }
 
-// benchmarkPaths creates representative paths for matcher benchmarks.
-func benchmarkPaths() []string {
-	paths := make([]string, 0, benchPathCount)
+// benchmarkPaths creates mixed file and directory candidates for benchmarks.
+func benchmarkPaths() []benchmarkPath {
+	paths := make([]benchmarkPath, 0, benchPathCount)
 	for i := range benchPathCount {
-		switch i % 7 {
+		var candidate benchmarkPath
+
+		switch i % 10 {
 		case 0:
-			paths = append(paths, fmt.Sprintf("assets/group_%03d/tex_%05d.paa", i%37, i))
+			candidate.path = fmt.Sprintf("assets/group_%03d/textures/tex_%05d.paa", i%37, i)
 
 		case 1:
-			paths = append(paths, fmt.Sprintf("assets/group_%03d/keep_%05d.paa", i%37, i))
+			candidate.path = fmt.Sprintf("assets/group_%03d/keep_%05d.paa", i%37, i)
 
 		case 2:
-			paths = append(paths, fmt.Sprintf("scripts/module_%03d/main_%02d.c", i%71, i%19))
+			candidate.path = fmt.Sprintf("assets/group_%03d/generated", i%37)
+			candidate.isDir = true
 
 		case 3:
-			paths = append(paths, fmt.Sprintf("build_%03d/cache_%04d.bin", i%29, i))
+			candidate.path = fmt.Sprintf("scripts/module_%03d/main_%02d.c", i%71, i%19)
 
 		case 4:
-			paths = append(paths, fmt.Sprintf("data/file_%03d_%d.bin", i%53, i%10))
+			candidate.path = fmt.Sprintf("scripts/module_%03d/private", i%71)
+			candidate.isDir = true
 
 		case 5:
-			paths = append(paths, fmt.Sprintf("docs/section_%03d/chapter_%02d/readme.md", i%41, i%17))
+			candidate.path = fmt.Sprintf("build_%03d/cache_%04d.bin", i%29, i)
+
+		case 6:
+			candidate.path = fmt.Sprintf("data/class_%02d/file_%03d_%d.bin", i%11, i%53, i%10)
+
+		case 7:
+			candidate.path = fmt.Sprintf("docs/section_%03d/chapter_%02d/README file.md", i%41, i%17)
+
+		case 8:
+			candidate.path = fmt.Sprintf("docs/section_%03d/chapter_%02d", i%41, i%17)
+			candidate.isDir = true
 
 		default:
-			paths = append(paths, fmt.Sprintf("misc/file_%05d.txt", i))
+			switch i % 30 {
+			case 9:
+				candidate.path = fmt.Sprintf("NOTICE_%03d.txt", i%23)
+
+			case 19:
+				candidate.path = fmt.Sprintf("cache_%05d.tmp", i)
+
+			default:
+				candidate.path = "keep.tmp"
+			}
 		}
+
+		paths = append(paths, candidate)
 	}
 
 	return paths
@@ -567,13 +411,28 @@ func benchmarkDirEntriesList(entryCount int) []DirEntry {
 	entries := make([]DirEntry, 0, entryCount)
 	for i := range entryCount {
 		name := fmt.Sprintf("tex_%05d.paa", i)
-		if i%11 == 0 {
+		isDir := false
+
+		switch i % 16 {
+		case 0:
+			name = fmt.Sprintf("keep_%05d.paa", i)
+
+		case 1:
+			name = fmt.Sprintf("cache_%05d", i)
+			isDir = true
+
+		case 2:
+			name = fmt.Sprintf("preview_%05d", i)
+
+			isDir = true
+
+		case 3:
 			name = fmt.Sprintf("keep_%05d.paa", i)
 		}
 
 		entries = append(entries, DirEntry{
 			Name:  name,
-			IsDir: false,
+			IsDir: isDir,
 		})
 	}
 
@@ -584,19 +443,18 @@ func benchmarkDirEntriesList(entryCount int) []DirEntry {
 func prepareProviderBenchTree(b *testing.B, root string) {
 	b.Helper()
 
-	if err := os.MkdirAll(filepath.Join(root, "assets"), 0o750); err != nil {
-		b.Fatal(err)
+	for _, dir := range []string{
+		"assets/group_007",
+		"scripts/module_010/private",
+		"docs/section_000/chapter_01",
+		"docs/section_005",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
+			b.Fatal(err)
+		}
 	}
 
-	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o750); err != nil {
-		b.Fatal(err)
-	}
-
-	if err := os.MkdirAll(filepath.Join(root, "docs", "section_000"), 0o750); err != nil {
-		b.Fatal(err)
-	}
-
-	rootRules := "*.tmp\nbuild_*/\nassets/group_007/**\n!assets/group_007/keep_*.paa\n"
+	rootRules := "*.tmp\n!keep.tmp\nbuild_*/\nassets/group_007/**\n!assets/group_007/keep_*.paa\n"
 	if err := os.WriteFile(
 		filepath.Join(root, ".pboignore"),
 		[]byte(rootRules),
@@ -605,21 +463,24 @@ func prepareProviderBenchTree(b *testing.B, root string) {
 		b.Fatal(err)
 	}
 
-	scriptsRules := "!module_010/*.c\nmodule_010/private/**\n"
-	if err := os.WriteFile(
-		filepath.Join(root, "scripts", ".pboignore"),
-		[]byte(scriptsRules),
-		0o600,
-	); err != nil {
-		b.Fatal(err)
+	localRules := []struct {
+		name  string // path relative to the benchmark root.
+		rules string // rule source written to that path.
+	}{
+		{name: "assets/.pboignore", rules: "group_*/generated/\n"},
+		{name: "assets/group_007/.pboignore", rules: "cache_*/\npreview_*/\n!keep_*.paa\n"},
+		{name: "scripts/.pboignore", rules: "!module_010/*.c\nmodule_010/private/\n"},
+		{name: "scripts/module_010/.pboignore", rules: "private/**\n!main_*.c\n"},
+		{
+			name:  "docs/section_000/.pboignore",
+			rules: "# retain Markdown documentation\n!**/*.md\nchapter_01/drafts/\n",
+		},
+		{name: "docs/section_000/chapter_01/.pboignore", rules: "!README*.md\n"},
+		{name: "docs/section_005/.pboignore", rules: "*.md\n!README*.md\n"},
 	}
-
-	docsRules := "# keep markdown docs\n!**/*.md\n"
-	if err := os.WriteFile(
-		filepath.Join(root, "docs", "section_000", ".pboignore"),
-		[]byte(docsRules),
-		0o600,
-	); err != nil {
-		b.Fatal(err)
+	for _, local := range localRules {
+		if err := os.WriteFile(filepath.Join(root, local.name), []byte(local.rules), 0o600); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
