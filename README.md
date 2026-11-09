@@ -1,6 +1,12 @@
 # pathrules
 
-Reusable gitignore-like path rule engine for include/exclude workflows.
+[pathrules] is a lightweight, dependency-free path filtering engine for Go,
+inspired by `.gitignore`.
+
+Define files and directories to include or exclude using familiar patterns.
+Build ignore lists, allow-lists, resource classification policies,
+and hierarchical filtering rules for CLI tools, build systems,
+archive utilities, and asset pipelines.
 
 ## Installation
 
@@ -10,189 +16,90 @@ go get github.com/woozymasta/pathrules
 
 ## Features
 
-* gitignore-like patterns: `*`, `?`, `**`, `**/`, `[char-class]`
-* optional brace alternation: `{a,b,c}` (`EnableBraceExpansion`, off by default)
-* backslash escaping of the next code point: `\*`, `\{`, `\\`, ...
-* optional ASCII-only case-insensitive matching, disabled by default on every OS
-* leading `/` anchored rules
-* trailing `/` directory-only rules
-* `!` negation support
-* deterministic `last match wins`
-* two policy modes:
-  * ignore mode (`DefaultAction: ActionInclude`)
-  * allow-list mode (`DefaultAction: ActionExclude`)
+* Gitignore-like glob patterns:
+  `*`, `?`, `**`, `**/`, `[a-z]`, `[!abc]`, `[^abc]`, `[[:digit:]]`;
+* Recursive matching: `**/*.md`, `assets/**`, `src/**/test.go`;
+* Anchored patterns: `/README.md`, `/docs/*.md`;
+* Directory-only patterns: `build/`, `/vendor/`;
+* Negation and re-inclusion: `*.tmp`, `!keep.tmp`;
+* Backslash escaping: `\*`, `\?`, `\[`, `\{`, `\\`;
+* Optional brace expansion:
+  `*.{md,txt,json}`, `/README{,.md,.txt}`, `{foo,bar}-{one,two}`;
+* Optional ASCII case-insensitive matching;
+* UTF-8 paths, Unicode wildcards, and strict pattern validation;
+* Deterministic last-match-wins semantics;
+* Hierarchical rule discovery with inherited policies and global overrides;
+* Local, virtual, embedded, and archive filesystems through `fs.FS`;
+* Precompiled patterns, specialized matching strategies,
+  and cached directory rules;
+* Immutable matchers safe for concurrent use.
 
-## Quick Start
+## Filtering policies
 
-```go
-rules, err := pathrules.ParseRulesString(`
+Two filtering modes are supported
+through configurable default and rule actions.
+
+Ignore mode excludes matching paths and includes everything else by default:
+
+```txt
 *.tmp
-!keep.tmp
-`, pathrules.ParseOptions{})
-if err != nil {
-	return err
-}
-
-m, err := pathrules.NewMatcher(rules, pathrules.MatcherOptions{
-	DefaultAction: pathrules.ActionInclude,
-})
-if err != nil {
-	return err
-}
-
-_, err = m.Included("keep.tmp", false)
-if err != nil {
-	return err
-}
+build/
+!build/release.zip
 ```
 
-## Custom Parse Options
+Allow-list mode inverts the rule actions to include matching paths
+and exclude everything else by default:
 
-`ParseOptions` controls how plain and negated (`!`-prefixed) lines
-are mapped to actions, and lets comment/negation prefixes be reconfigured.
-The default mapping
-(plain lines exclude, `!` includes) is the gitignore convention;
-inverting it gives an allow-list where plain lines include and `!` excludes:
-
-```go
-rules, err := pathrules.ParseRulesLines([]string{"*.c", "!*.tmp"}, pathrules.ParseOptions{
-	PlainAction:   pathrules.ActionInclude,
-	NegatedAction: pathrules.ActionExclude,
-})
-if err != nil {
-	return err
-}
-matcher, err := pathrules.NewMatcher(rules, pathrules.MatcherOptions{
-	DefaultAction: pathrules.ActionExclude,
-})
-if err != nil {
-	return err
-}
-_, err = matcher.Included("main.c", false)
-if err != nil {
-	return err
-}
+```txt
+*.go
+/docs/**
+!**/*_test.go
 ```
 
-Each element is one physical line; parse errors report its one-based position.
-Comments and blank lines are omitted, so `MatchResult.RuleIndex` indexes the
-compact parsed rules. Keep `rules` to display the winning pattern.
+Unlike Gitignore, excluded directories
+do not prevent individual descendants from being re-included.
 
-Other `ParseOptions` fields: `DisableNegation`
-(treat `!` as a literal character instead of a prefix),
-`CommentPrefix`/`NegationPrefix` (custom tokens instead of `#`/`!`),
-`KeepTrailingSpaces` (skip trailing-space trimming).
+## Configuration
 
-## Brace Alternation
+Rule interpretation can be customized
+through `ParseOptions` and `MatcherOptions`:
 
-`{a,b,c}` alternation is opt-in via `MatcherOptions.EnableBraceExpansion`;
-disabled by default so `{` and `}` stay literal for existing rule sets.
-Each rule pattern is expanded into its alternatives at compile time
-(a rule like `/CHANGELOG.{md,txt}` still counts and matches as one rule):
+* `DefaultAction` - include or exclude unmatched paths.
+* `PlainAction` and `NegatedAction` - control rule polarity.
+* `CaseInsensitive` - ignore ASCII case differences.
+* `EnableBraceExpansion` - enable `{a,b,c}` alternation,
+  including empty alternatives and multiple groups,
+  up to 256 expansions per rule.
+* `CommentPrefix` and `NegationPrefix` - replace the default `#` and `!` tokens.
+* `DisableNegation` - treat negation prefixes as literal text.
+* `KeepTrailingSpaces` - preserve unescaped trailing spaces.
 
-```go
-m, _ := pathrules.NewMatcher([]pathrules.Rule{
-    {Action: pathrules.ActionInclude, Pattern: "/README{,.md,.txt}"},
-}, pathrules.MatcherOptions{
-    DefaultAction:        pathrules.ActionExclude,
-    EnableBraceExpansion: true,
-})
+Default options follow Gitignore conventions wherever applicable.
 
-_, _ = m.Included("README", false)    // true
-_, _ = m.Included("README.md", false) // true
-```
+## Rule sources
 
-Empty alternatives (`{,.md}`) and multiple groups (cartesian product,
-`{foo,bar}-{one,two}`) are supported; groups may contain `/`.
-Expansion is capped at 256 alternatives per pattern.
+Rules can be parsed from text files, strings,
+configuration arrays, or constructed programmatically.
 
-The grammar is strict: once enabled, every `{` must open a complete,
-non-nested group with at least two comma-separated alternatives
-that are not all empty
-(so `foo{bar}`, `foo{}`, and `foo{,}` are all compile errors, not literal text).
-Escape a literal brace with a backslash.
+Extension-based filtering accepts extension lists such as
+`txt`, `png`, `*.ogg`, and `tar.gz`.
 
-## Escaping
+Literal paths containing pattern metacharacters
+can be converted into escaped patterns using `QuotePattern`.
 
-`\X` matches the next code point literally.
-Escaping is always enabled and independent of brace expansion.
-Use `/` for path separators; `\/` is also accepted as a separator.
-A dangling escape is an invalid pattern:
+## Nested rule files
 
-```go
-m, _ := pathrules.NewMatcher([]pathrules.Rule{
-    {Action: pathrules.ActionInclude, Pattern: `file\*.txt`},
-}, pathrules.MatcherOptions{
-    DefaultAction: pathrules.ActionExclude,
-})
+Similar to `.gitignore`, rule files can be placed in any directory.
+Rules are inherited from parent directories,
+with deeper rule files taking precedence.
 
-_, _ = m.Included("file*.txt", false) // true, literal "*"
-_, _ = m.Included("fileA.txt", false) // false
-```
+The rule filename defaults to `.pathrules` and can be customized.
+Global base and override rules allow applications to define policies
+with the lowest and highest priority, respectively.
 
-Candidate paths must be valid UTF-8 canonical relative virtual paths.
-They cannot be empty or absolute,
-contain empty, `.` or `..` components, or contain NUL.
-Invalid candidates return `ErrInvalidPath`
-from `Decide`, `Included` and `Excluded`.
+Rule files are loaded on demand, compiled once,
+and cached for subsequent lookups.
 
-Unlike Git, malformed patterns return errors. Directory-only rules match
-descendants during direct decisions; pathrules does not implement Git's
-directory-pruning behavior.
+<!-- links -->
 
-`MatcherOptions.CaseInsensitive` folds only ASCII letters.
-It is false by default on every platform;
-non-ASCII case variants remain distinct.
-Use `QuotePattern` to create a literal `Rule.Pattern`.
-
-## Recursive Provider
-
-```go
-p, _ := pathrules.NewProvider(os.DirFS("/project"), pathrules.ProviderOptions{
-    RulesFileName: ".pboignore",
-    BaseRules: []pathrules.Rule{
-        {Action: pathrules.ActionInclude, Pattern: "*.c"},
-    },
-    OverrideRules: []pathrules.Rule{
-        {Action: pathrules.ActionExclude, Pattern: "vendor/**"},
-    },
-    MatcherOptions: pathrules.MatcherOptions{
-        DefaultAction: pathrules.ActionExclude,
-    },
-})
-
-ok, _ := p.Included("scripts/main.c", false)
-_ = ok
-```
-
-`Provider` reads rules through `fs.FS`. Reuse it for one stable directory walk;
-`ForDir` prepares repeated decisions in one directory,
-and `DecideInDir` handles one-off batches.
-Priority is override rules, deepest directory file to root, base rules, then
-the default. The Provider caches files, misses and errors; create another to
-observe filesystem changes. `MatchResult.Source`, `RulesFile` and `RuleIndex`
-identify the winning layer, file and compact rule index.
-
-`os.DirFS` follows symlinks.
-For a rooted backend, callers on Go 1.24+
-can use `os.OpenRoot(...).FS()` and close the root themselves;
-`Provider` does not own the supplied filesystem.
-Matching is a filter, not extraction or authorization validation.
-
-## Extensions Helper
-
-For workflows that configure only file extensions:
-
-```go
-exts := []string{"rvmat", ".paa", "*.ogg"}
-
-rules, err := pathrules.ExtensionRules(exts, pathrules.ActionInclude)
-if err != nil {
-    panic(err)
-}
-// []Rule{
-//   {Action: ActionInclude, Pattern: "*.rvmat"},
-//   {Action: ActionInclude, Pattern: "*.paa"},
-//   {Action: ActionInclude, Pattern: "*.ogg"},
-// }
-```
+[pathrules]: https://pkg.go.dev/github.com/woozymasta/pathrules
