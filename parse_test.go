@@ -12,11 +12,42 @@ import (
 	"testing"
 )
 
+// chunkReader restricts each read to exercise fragmented physical lines.
+type chunkReader struct {
+	reader io.Reader // reader supplies the source bytes.
+	size   int       // size caps each read fragment.
+}
+
+// dataErrorReader returns bytes and an error from the same read.
+type dataErrorReader struct {
+	sent bool // sent tracks whether the combined data and error were returned.
+}
+
 // failingReader always returns an input error.
 type failingReader struct{}
 
+// Read returns at most size bytes from the wrapped reader.
+func (r chunkReader) Read(data []byte) (int, error) {
+	if len(data) > r.size {
+		data = data[:r.size]
+	}
+
+	return r.reader.Read(data)
+}
+
 // Read returns a fixed error for parser error-propagation checks.
 func (failingReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+// Read returns a partial source together with its terminal error once.
+func (r *dataErrorReader) Read(data []byte) (int, error) {
+	if r.sent {
+		return 0, io.ErrUnexpectedEOF
+	}
+
+	r.sent = true
+
+	return copy(data, "partial"), io.ErrUnexpectedEOF
+}
 
 // TestParseRulesLineSemantics verifies line endings, BOM, comments and literal escapes.
 func TestParseRulesLineSemantics(t *testing.T) {
@@ -165,6 +196,22 @@ func TestParseRulesLimits(t *testing.T) {
 
 	if _, err := ParseRulesString(strings.Repeat("a", maxRuleLineBytes)+"\r\n", ParseOptions{}); err != nil {
 		t.Fatalf("exact CRLF line limit: %v", err)
+	}
+
+	if _, err := ParseRulesString(strings.Repeat("a", maxRuleLineBytes)+"\n", ParseOptions{}); err != nil {
+		t.Fatalf("exact LF line limit: %v", err)
+	}
+
+	fragmented, err := ParseRules(chunkReader{
+		reader: strings.NewReader("first\r\nsecond\nlast"),
+		size:   2,
+	}, ParseOptions{})
+	if err != nil || !slices.Equal(fragmented, []Rule{
+		{Action: ActionExclude, Pattern: "first"},
+		{Action: ActionExclude, Pattern: "second"},
+		{Action: ActionExclude, Pattern: "last"},
+	}) {
+		t.Fatalf("fragmented line endings: rules=%+v err=%v", fragmented, err)
 	}
 
 	rulesText := strings.Repeat("a\n", maxRules)
@@ -347,5 +394,10 @@ func TestParseRulesPropagatesReadError(t *testing.T) {
 	_, err := ParseRules(failingReader{}, ParseOptions{})
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("ParseRules error=%v, want wrapped read error", err)
+	}
+
+	partial, err := ParseRules(&dataErrorReader{}, ParseOptions{})
+	if !errors.Is(err, io.ErrUnexpectedEOF) || partial != nil {
+		t.Fatalf("ParseRules(data+error)=(%+v, %v), want no partial rules and wrapped read error", partial, err)
 	}
 }

@@ -6,6 +6,7 @@ package pathrules
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,10 @@ func TestMatcherPathAndDirectorySemantics(t *testing.T) {
 		{pattern: "/build/", path: "build", isDir: false, matched: false},
 		{pattern: "/build/", path: "build", isDir: true, matched: true},
 		{pattern: "/build/", path: "build/file", isDir: false, matched: true},
+		{pattern: "build/", path: "build", isDir: false, matched: false},
+		{pattern: "foo/", path: "foobar/file", isDir: false, matched: false},
+		{pattern: "foo/", path: "x/foo/y", isDir: false, matched: true},
+		{pattern: "foo/", path: "x/foo", isDir: false, matched: false},
 		{pattern: "a/b*/", path: "a/b", isDir: false, matched: false},
 		{pattern: "a/b*/", path: "a/b/file", isDir: false, matched: true},
 		{pattern: "a/[b]/", path: "a/b", isDir: false, matched: false},
@@ -118,7 +123,20 @@ func TestMatcherEscapingAndUnicode(t *testing.T) {
 		{pattern: "é[ab]", path: "éa", matched: true},
 		{pattern: "?", path: "é", matched: true},
 		{pattern: "??", path: "é", matched: false},
+		{pattern: "a?", path: "aé", matched: true},
+		{pattern: "a?", path: "a*", matched: true},
+		{pattern: "a?", path: "a/x", matched: false},
+		{pattern: "*?.md", path: "aé.md", matched: true},
+		{pattern: "*?.md", path: "a.md", matched: true},
 		{pattern: "*a", path: "*ba", matched: true},
+		{pattern: "abc*abc", path: "abc", matched: false},
+		{pattern: "abc*abc", path: "abcabc", matched: true},
+		{pattern: "*.ext", path: "nested/file.ext", matched: true},
+		{pattern: "*.ext", path: "nested/file.ext/extra", matched: false},
+		{pattern: "/docs/*.md", path: "docs/readme.md", matched: true},
+		{pattern: "/docs/*.md", path: "docs/sub/readme.md", matched: false},
+		{pattern: `data\[0\].bin`, path: "data[0].bin", matched: true},
+		{pattern: `*.\*.md`, path: "file.*.md", matched: true},
 	}
 	for _, test := range tests {
 		t.Run(test.pattern+"/"+test.path, func(t *testing.T) {
@@ -157,9 +175,24 @@ func TestMatcherCharacterClasses(t *testing.T) {
 		{pattern: "[A-z]", path: "_", fold: true, matched: true},
 		{pattern: "[[:upper:]]", path: "a", fold: true, matched: true},
 		{pattern: "[[:digit:]]", path: "7", fold: false, matched: true},
+		{pattern: "[[:digit:]-]", path: "7", matched: true},
+		{pattern: "[[:digit:]-]", path: "-", matched: true},
+		{pattern: "[[:alpha:]-]", path: "A", matched: true},
+		{pattern: "[[:alpha:]-]", path: "-", matched: true},
+		{pattern: "[![:digit:]-]", path: "a", matched: true},
+		{pattern: "[![:digit:]-]", path: "-", matched: false},
+		{pattern: "[![:digit:]-]", path: "7", matched: false},
 		{pattern: "[]a]", path: "]", fold: false, matched: true},
 		{pattern: `[a\-z]`, path: "-", fold: false, matched: true},
 		{pattern: `[a\-z]`, path: "m", fold: false, matched: false},
+		{pattern: `[+-\-]`, path: "+", matched: true},
+		{pattern: `[+-\-]`, path: ",", matched: true},
+		{pattern: `[+-\-]`, path: "-", matched: true},
+		{pattern: `[+-\-]`, path: ".", matched: false},
+		{pattern: `[\--0]`, path: "-", matched: true},
+		{pattern: `[\--0]`, path: ".", matched: true},
+		{pattern: `[\--0]`, path: "0", matched: true},
+		{pattern: `[\--0]`, path: "1", matched: false},
 		{pattern: "[[]", path: "[", fold: false, matched: true},
 		{pattern: "a/a[.-0]b", path: "a/a/b", fold: false, matched: false},
 		{pattern: "a/a[!x]b", path: "a/a/b", fold: false, matched: false},
@@ -175,13 +208,20 @@ func TestMatcherCharacterClasses(t *testing.T) {
 				[]Rule{{Action: ActionExclude, Pattern: test.pattern}},
 				MatcherOptions{CaseInsensitive: test.fold},
 			)
-			assertMatch(t, matcher, test.path, false, test.matched)
+			if test.path == "." {
+				if got := matcher.patterns[0].matches(test.path, false); got != test.matched {
+					t.Errorf("compiled class matched %q=%t, want %t", test.path, got, test.matched)
+				}
+			} else {
+				assertMatch(t, matcher, test.path, false, test.matched)
+			}
 		})
 	}
 
 	for _, pattern := range []string{
 		"foo[", "[z-a]", "[[:missing:]]", "[a-[[:upper:]]]", "[[:upper:]-a]",
-		"[]", "[a/b]", "a//b", "/", "a/.", "a/..", `a/\.`, `a/\.\./b`,
+		"[]", "[a/b]", "a//b", "//a", "a//", "/a//", `\/\/a`, `a\/\/`,
+		"[[::]]", "/", "a/.", "a/..", `a/\.`, `a/\.\./b`,
 		string([]byte{'x', 0xff}),
 		strings.Repeat("[", 4096),
 	} {
@@ -194,6 +234,110 @@ func TestMatcherCharacterClasses(t *testing.T) {
 		) {
 			t.Errorf("NewMatcher(%q) error=%v, want ErrInvalidPattern", pattern, err)
 		}
+	}
+
+	if _, err := NewMatcher(
+		[]Rule{{Action: ActionExclude, Pattern: "{a/,b/}/"}},
+		MatcherOptions{EnableBraceExpansion: true},
+	); !errors.Is(err, ErrInvalidPattern) {
+		t.Fatalf("expanded duplicate separators error=%v, want ErrInvalidPattern", err)
+	}
+}
+
+// TestMatcherUsesSpecializedPatterns verifies literals and simple suffix globs avoid RE2.
+func TestMatcherUsesSpecializedPatterns(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		pattern string
+		kind    patternKind
+	}{
+		{pattern: "README.md", kind: patternLiteral},
+		{pattern: `data\[0\].bin`, kind: patternLiteral},
+		{pattern: "*.md", kind: patternSimpleStar},
+		{pattern: "?", kind: patternSimpleQuestion},
+		{pattern: "readme?.md", kind: patternSimpleQuestion},
+		{pattern: "*?.md", kind: patternSimpleQuestion},
+		{pattern: "/docs/*.md", kind: patternSimpleStar},
+		{pattern: "docs/archive/*.tar.gz", kind: patternSimpleStar},
+	}
+	for _, test := range tests {
+		matcher := newTestMatcher(
+			t,
+			[]Rule{{Action: ActionExclude, Pattern: test.pattern}},
+			MatcherOptions{},
+		)
+		if got := matcher.patterns[0]; got.kind != test.kind || got.re != nil {
+			t.Errorf("pattern %q compiled as %+v, want kind %d without regexp", test.pattern, got, test.kind)
+		}
+	}
+}
+
+// TestMatcherMixedStrategiesPreserveWinner verifies strategy-independent ordering and provenance.
+func TestMatcherMixedStrategiesPreserveWinner(t *testing.T) {
+	t.Parallel()
+
+	matcher := newTestMatcher(t, []Rule{
+		{Action: ActionExclude, Pattern: "README.md"},
+		{Action: ActionInclude, Pattern: "*.md"},
+		{Action: ActionExclude, Pattern: "/docs/**"},
+		{Action: ActionInclude, Pattern: "docs/README.md"},
+	}, MatcherOptions{})
+
+	if result := assertMatch(t, matcher, "docs/README.md", false, true); result.RuleIndex != 3 {
+		t.Fatalf("mixed-strategy winner=%+v, want rule index 3", result)
+	}
+
+	if result := assertMatch(t, matcher, "docs/private/file.md", false, true); result.RuleIndex != 2 {
+		t.Fatalf("fallback winner=%+v, want rule index 2", result)
+	}
+}
+
+// TestMatcherSpecializedStrategiesAgreeWithRegexp checks dispatch against an RE2 reference.
+func TestMatcherSpecializedStrategiesAgreeWithRegexp(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		pattern string
+		path    string
+		isDir   bool
+		fold    bool
+	}{
+		{pattern: "literal.txt", path: "nested/literal.txt"},
+		{pattern: `literal\*.txt`, path: "nested/literal*.txt"},
+		{pattern: "*.md", path: "nested/a*b.md"},
+		{pattern: "/docs/*.md", path: "docs/sub/readme.md"},
+		{pattern: "/docs/*.md", path: "docs/readme.md"},
+		{pattern: "readme?.md", path: "nested/readmeé.md"},
+		{pattern: "*?.md", path: "nested/aé.md"},
+		{pattern: "*?.md", path: "nested/é.md"},
+		{pattern: "nested/readme?.md", path: "nested/readmeX.md\n"},
+		{pattern: "docs/", path: "docs/sub/file.md"},
+		{pattern: "build*/", path: "x/build-cache/out.bin"},
+		{pattern: "README.md", path: "README.MD", fold: true},
+	}
+	for _, test := range tests {
+		t.Run(test.pattern+"/"+test.path, func(t *testing.T) {
+			t.Parallel()
+
+			matcher := newTestMatcher(
+				t,
+				[]Rule{{Action: ActionExclude, Pattern: test.pattern}},
+				MatcherOptions{CaseInsensitive: test.fold},
+			)
+			candidate := test.path
+
+			if test.fold {
+				candidate = asciiLower(candidate)
+			}
+
+			got := matcher.patterns[0].matches(candidate, test.isDir)
+			want := regexpReferenceMatch(matcher.patterns[0], candidate, test.isDir)
+
+			if got != want {
+				t.Errorf("specialized match=%t, regexp reference=%t", got, want)
+			}
+		})
 	}
 }
 
@@ -511,4 +655,67 @@ func assertMatch(t *testing.T, matcher *Matcher, candidate string, isDir bool, m
 	}
 
 	return result
+}
+
+// regexpReferenceMatch evaluates compiled strategy fields through RE2 for differential checks.
+func regexpReferenceMatch(pattern compiledPattern, candidate string, isDir bool) bool {
+	var body strings.Builder
+
+	switch pattern.kind {
+	case patternLiteral:
+		body.WriteString(regexp.QuoteMeta(pattern.text))
+
+	case patternSimpleStar:
+		body.WriteString(regexp.QuoteMeta(pattern.text))
+		body.WriteString(`[^/]*`)
+		body.WriteString(regexp.QuoteMeta(pattern.suffix))
+
+	case patternSimpleQuestion:
+		writeGlobTokens := func(tokens []globToken) {
+			for _, token := range tokens {
+				if token.any {
+					body.WriteString(`[^/]`)
+				} else {
+					body.WriteString(regexp.QuoteMeta(string(token.r)))
+				}
+			}
+		}
+		writeGlobTokens(pattern.prefixTokens)
+
+		if pattern.hasStar {
+			body.WriteString(`[^/]*`)
+		}
+
+		writeGlobTokens(pattern.suffixTokens)
+	}
+
+	expression := "^(?:" + body.String() + ")$"
+	if pattern.componentOnly {
+		expression = `(?:^|[\s\S]*/)(?:` + body.String() + ")$"
+	}
+
+	reference := regexp.MustCompile(expression)
+
+	if !pattern.dirOnly {
+		return reference.MatchString(candidate)
+	}
+
+	if isDir && reference.MatchString(candidate) {
+		return true
+	}
+
+	for end := strings.IndexByte(candidate, '/'); end >= 0; {
+		if reference.MatchString(candidate[:end]) {
+			return true
+		}
+
+		next := strings.IndexByte(candidate[end+1:], '/')
+		if next < 0 {
+			break
+		}
+
+		end += next + 1
+	}
+
+	return false
 }

@@ -212,12 +212,8 @@ func BenchmarkProviderDecideInDirBatch(b *testing.B) {
 	}
 }
 
-// BenchmarkProviderDecideDeepChain measures Decide cost
-// for a path buried under a chain of nested directories that each carry their own rules file,
-// like a large tree of layered .gitignore-style files.
-// Roughly half the levels contribute a rule that actually matches on the way down,
-// so the final decision is a genuine cumulative merge across the chain
-// rather than only the deepest file mattering.
+// BenchmarkProviderDecideDeepChain measures cached Decide cost for a leaf below nested rules files.
+// The deepest rule matches the leaf.
 func BenchmarkProviderDecideDeepChain(b *testing.B) {
 	const depth = 32
 

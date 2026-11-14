@@ -133,6 +133,10 @@ func FuzzMatcherDecide(f *testing.F) {
 	f.Add("**/docs/?é.txt\n", "x/docs/aé.txt", false, false)
 	f.Add("**/docs/**/keep.txt\n", "docs/a/keep.txt", false, false)
 	f.Add("a/?/b\n", "a/\n/b", false, false)
+	f.Add("file?.txt\n", "fileé.txt", false, false)
+	f.Add("*.md\n", "docs/a*b.md", false, false)
+	f.Add("/docs/*.md\n", "docs/sub/readme.md", false, false)
+	f.Add("escaped\\*.txt\n", "escaped*.txt", false, false)
 	f.Add("file[0-2].txt\n", `src\MAIN.CPP`, false, false)
 	f.Add("/README{,.md}\n", "README.MD", false, true)
 

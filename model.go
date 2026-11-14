@@ -44,8 +44,10 @@ type MatcherOptions struct {
 	// DefaultAction is applied when no rule matched.
 	DefaultAction Action `json:"default_action,omitempty" yaml:"default_action,omitempty"`
 
-	// EnableBraceExpansion enables gitignore-like brace alternation "{a,b,c}" in patterns,
-	// expanded into a cartesian product of alternatives at compile time.
+	// EnableBraceExpansion enables "{a,b,c}" alternatives,
+	// an optional pathrules extension that is not part of Gitignore syntax.
+	//
+	// Alternatives are expanded into a cartesian product at compile time.
 	// Disabled by default, so "{" and "}" stay literal for existing rule sets.
 	//
 	// When enabled, "{" always starts an alternation group and must form a complete,

@@ -7,15 +7,13 @@ package pathrules
 import (
 	"io/fs"
 	"strings"
-	"unicode/utf8"
 )
 
 // validateCandidate validates a canonical root-relative virtual path.
 func validateCandidate(candidate string) error {
 	if candidate == "." ||
 		!fs.ValidPath(candidate) ||
-		strings.IndexByte(candidate, 0) >= 0 ||
-		!utf8.ValidString(candidate) {
+		strings.IndexByte(candidate, 0) >= 0 {
 		return ErrInvalidPath
 	}
 

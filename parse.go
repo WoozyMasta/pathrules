@@ -62,10 +62,14 @@ func (opts *ParseOptions) applyDefaults() {
 
 // validate rejects prefixes and actions that make line parsing ambiguous.
 func (opts ParseOptions) validate() error {
-	for name, prefix := range map[string]string{
-		"comment":  opts.CommentPrefix,
-		"negation": opts.NegationPrefix,
+	for _, item := range [...]struct {
+		name   string
+		prefix string
+	}{
+		{name: "comment", prefix: opts.CommentPrefix},
+		{name: "negation", prefix: opts.NegationPrefix},
 	} {
+		name, prefix := item.name, item.prefix
 		if prefix == "" || !utf8.ValidString(prefix) || strings.IndexByte(prefix, 0) >= 0 ||
 			strings.ContainsAny(prefix, "\r\n") || strings.HasPrefix(prefix, `\`) {
 			return fmt.Errorf("%w: invalid %s prefix", ErrInvalidParseOptions, name)
@@ -96,18 +100,66 @@ func ParseRules(r io.Reader, opts ParseOptions) ([]Rule, error) {
 		return nil, fmt.Errorf("read rules: %w", ErrInvalidRule)
 	}
 
-	reader := bufio.NewReaderSize(r, maxRuleLineBytes+2)
+	reader := bufio.NewReaderSize(r, 4<<10)
 	rules := make([]Rule, 0, 16)
 	lineNumber := 0
 	totalBytes := 0
 
+	var lineScratch []byte
+
+	pendingLine := false
+
 	for {
 		fragment, readErr := reader.ReadSlice('\n')
-		if len(fragment) == 0 && readErr == io.EOF {
+		if len(fragment) == 0 && readErr == io.EOF && !pendingLine {
 			break
 		}
 
-		if errors.Is(readErr, bufio.ErrBufferFull) {
+		if readErr != nil && readErr != io.EOF && !errors.Is(readErr, bufio.ErrBufferFull) {
+			return nil, fmt.Errorf("read rules: %w", readErr)
+		}
+
+		if len(fragment) > maxRulesSourceBytes-totalBytes {
+			return nil, fmt.Errorf("%w: rules source exceeds %d bytes", ErrLimitExceeded, maxRulesSourceBytes)
+		}
+
+		totalBytes += len(fragment)
+		terminated := len(fragment) > 0 && fragment[len(fragment)-1] == '\n'
+		part := fragment
+
+		if terminated {
+			part = part[:len(part)-1]
+		}
+
+		bufferedLine := pendingLine || errors.Is(readErr, bufio.ErrBufferFull)
+		raw := part
+
+		if bufferedLine {
+			// One extra byte may be the CR in an exact-limit CRLF line.
+			if len(lineScratch)+len(part) > maxRuleLineBytes+1 {
+				return nil, fmt.Errorf(
+					"line %d: %w: line exceeds %d bytes",
+					lineNumber+1,
+					ErrLimitExceeded,
+					maxRuleLineBytes,
+				)
+			}
+
+			lineScratch = append(lineScratch, part...)
+			raw = lineScratch
+
+			if !terminated && readErr != io.EOF {
+				pendingLine = true
+
+				continue
+			}
+		}
+
+		if terminated && len(raw) > 0 && raw[len(raw)-1] == '\r' {
+			raw = raw[:len(raw)-1]
+		}
+
+		if len(raw) > maxRuleLineBytes {
 			return nil, fmt.Errorf(
 				"line %d: %w: line exceeds %d bytes",
 				lineNumber+1,
@@ -116,24 +168,9 @@ func ParseRules(r io.Reader, opts ParseOptions) ([]Rule, error) {
 			)
 		}
 
-		if len(fragment) > maxRulesSourceBytes-totalBytes {
-			return nil, fmt.Errorf("%w: rules source exceeds %d bytes", ErrLimitExceeded, maxRulesSourceBytes)
-		}
-
-		totalBytes += len(fragment)
 		lineNumber++
-		lineBytes := fragment
-		terminated := len(lineBytes) > 0 && lineBytes[len(lineBytes)-1] == '\n'
 
-		if terminated {
-			lineBytes = lineBytes[:len(lineBytes)-1]
-		}
-
-		if terminated && len(lineBytes) > 0 && lineBytes[len(lineBytes)-1] == '\r' {
-			lineBytes = lineBytes[:len(lineBytes)-1]
-		}
-
-		rule, keep, err := parseRuleLine(string(lineBytes), opts, lineNumber == 1, lineNumber)
+		rule, keep, err := parseRuleLine(string(raw), opts, lineNumber == 1, lineNumber)
 		if err != nil {
 			return nil, err
 		}
@@ -145,11 +182,10 @@ func ParseRules(r io.Reader, opts ParseOptions) ([]Rule, error) {
 			}
 		}
 
-		if readErr != nil {
-			if readErr != io.EOF {
-				return nil, fmt.Errorf("read rules: %w", readErr)
-			}
+		lineScratch = lineScratch[:0]
+		pendingLine = false
 
+		if readErr == io.EOF {
 			break
 		}
 	}

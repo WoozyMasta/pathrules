@@ -11,7 +11,6 @@ import (
 	"path"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 // defaultRulesFileName is the rules file name used when none is configured.
@@ -45,7 +44,14 @@ type DirEntry struct {
 	IsDir bool `json:"is_dir,omitempty" yaml:"is_dir,omitempty"`
 }
 
-// Provider loads rules files from an io/fs backend and evaluates decisions.
+// Provider applies cached rules from an io/fs backend as a path filter.
+// It is not an authorization or filesystem-containment boundary. The Provider
+// does not own or close the filesystem; concurrent calls require a backend
+// that supports concurrent operations. Successful files, missing files, and
+// errors are cached for its lifetime. Create a new Provider to reload rules.
+// os.DirFS can follow symlinks outside its root; choose a confined backend if
+// filesystem containment matters. A valid virtual path is not a safe native
+// extraction path.
 type Provider struct {
 	fsys            fs.FS                        // fsys supplies virtual rules-file paths.
 	baseMatcher     *Matcher                     // baseMatcher evaluates root-scoped fallback rules.
@@ -57,13 +63,16 @@ type Provider struct {
 	matcherOptions  MatcherOptions               // matcherOptions are shared by every compiled policy layer.
 }
 
-// DirMatcher is a prepared, immutable policy for entries in one directory.
+// DirMatcher is an immutable policy prepared for entries in one directory.
+// Decisions perform no filesystem access and may outlive the Provider and its
+// filesystem because all applicable rules were loaded during preparation.
 type DirMatcher struct {
 	relDir          string               // relDir is the original root-relative directory prefix.
 	baseMatcher     *Matcher             // baseMatcher evaluates root-scoped fallback rules.
 	overrideMatcher *Matcher             // overrideMatcher evaluates the highest-priority root-scoped rules.
 	dirMatchers     []providerDirMatcher // dirMatchers holds immutable source matchers in root-to-leaf order.
 	matcherOptions  MatcherOptions       // matcherOptions determine the effective default and candidate folding.
+	needsRootPath   bool                 // needsRootPath identifies policies with root-relative rules.
 }
 
 // cachedDirMatcher publishes one immutable load result to concurrent callers.
@@ -82,7 +91,8 @@ type providerDirMatcher struct {
 	prefixLen int      // prefixLen is the byte length of the original directory prefix.
 }
 
-// NewProvider creates a Provider backed by fsys.
+// NewProvider creates a Provider backed by fsys. The Provider does not close
+// fsys; callers must keep it available while rules are being loaded.
 func NewProvider(fsys fs.FS, opts ProviderOptions) (*Provider, error) {
 	if fsys == nil {
 		return nil, fmt.Errorf("filesystem: %w", ErrInvalidProviderOptions)
@@ -184,6 +194,8 @@ func (p *Provider) Excluded(candidate string, isDir bool) (bool, error) {
 }
 
 // ForDir prepares all policy sources applicable to entries inside relDir.
+// The path "." selects the filesystem root. The returned matcher performs no
+// further filesystem operations.
 func (p *Provider) ForDir(relDir string) (*DirMatcher, error) {
 	normalized, err := cleanRelDir(relDir)
 	if err != nil {
@@ -194,6 +206,7 @@ func (p *Provider) ForDir(relDir string) (*DirMatcher, error) {
 }
 
 // Decide returns the decision for one entry name in the prepared directory.
+// Name must be a single valid virtual path component.
 func (m *DirMatcher) Decide(name string, isDir bool) (MatchResult, error) {
 	if err := validateEntryName(name); err != nil {
 		return MatchResult{}, err
@@ -207,6 +220,7 @@ func (m *DirMatcher) Decide(name string, isDir bool) (MatchResult, error) {
 		m.relDir,
 		name,
 		isDir,
+		m.needsRootPath,
 	), nil
 }
 
@@ -262,6 +276,7 @@ func (p *Provider) DecideInDir(relDir string, entries []DirEntry) ([]MatchResult
 			normalized,
 			entries[i].Name,
 			entries[i].IsDir,
+			prepared.needsRootPath,
 		)
 	}
 
@@ -281,6 +296,7 @@ func (p *Provider) forDirValidated(normalized string) (*DirMatcher, error) {
 		overrideMatcher: p.overrideMatcher,
 		dirMatchers:     dirMatchers,
 		matcherOptions:  p.matcherOptions,
+		needsRootPath:   providerNeedsRootPath(p.baseMatcher, p.overrideMatcher, dirMatchers, normalized),
 	}, nil
 }
 
@@ -437,18 +453,8 @@ func evaluateProviderEntry(
 	relDir string,
 	name string,
 	isDir bool,
+	needsRootPath bool,
 ) MatchResult {
-	needsRootPath := baseMatcher != nil || overrideMatcher != nil
-	if !needsRootPath {
-		for i := range dirMatchers {
-			if dirMatchers[i].prefixLen != len(relDir) {
-				needsRootPath = true
-
-				break
-			}
-		}
-	}
-
 	candidate := name
 	candidateBase := len(relDir) + 1
 
@@ -466,6 +472,26 @@ func evaluateProviderEntry(
 	return evaluateProviderCandidate(
 		baseMatcher, overrideMatcher, options, dirMatchers, candidate, candidateBase, isDir,
 	)
+}
+
+// providerNeedsRootPath reports whether prepared policies include non-leaf rules.
+func providerNeedsRootPath(
+	baseMatcher *Matcher,
+	overrideMatcher *Matcher,
+	dirMatchers []providerDirMatcher,
+	relDir string,
+) bool {
+	if baseMatcher != nil || overrideMatcher != nil {
+		return true
+	}
+
+	for i := range dirMatchers {
+		if dirMatchers[i].prefixLen != len(relDir) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // evaluateProviderCandidate applies source priority to an already folded path view.
@@ -562,8 +588,7 @@ func cleanRulesFileName(raw string) (string, error) {
 		name = defaultRulesFileName
 	}
 
-	if !utf8.ValidString(name) ||
-		strings.IndexByte(name, 0) >= 0 ||
+	if strings.IndexByte(name, 0) >= 0 ||
 		!fs.ValidPath(name) ||
 		name == "." ||
 		name == ".." ||
@@ -593,8 +618,7 @@ func validateEntryName(name string) error {
 		name == ".." ||
 		!fs.ValidPath(name) ||
 		strings.ContainsRune(name, '/') ||
-		strings.IndexByte(name, 0) >= 0 ||
-		!utf8.ValidString(name) {
+		strings.IndexByte(name, 0) >= 0 {
 		return ErrInvalidEntryName
 	}
 

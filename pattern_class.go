@@ -12,9 +12,6 @@ import (
 	"unicode/utf8"
 )
 
-// escapedHyphenToken marks an escaped hyphen that cannot act as a range operator.
-const escapedHyphenToken = "\x00"
-
 // posixClasses contains C-locale ASCII character-class definitions.
 var posixClasses = map[string][]runeRange{
 	"alnum":  {{'0', '9'}, {'A', 'Z'}, {'a', 'z'}},
@@ -39,8 +36,9 @@ type runeRange struct {
 
 // classToken is one literal code point or POSIX class in a glob bracket expression.
 type classToken struct {
-	class string // class is a POSIX class name or the escaped-hyphen marker.
-	r     rune   // r is the literal code point when class is empty or escapedHyphenToken.
+	class   string // class is a POSIX class name; empty marks a literal.
+	r       rune   // r is the literal code point, or zero for a POSIX class.
+	escaped bool   // escaped prevents a literal hyphen from acting as a range operator.
 }
 
 // findCharClassEnd returns the byte offset of a class's closing bracket.
@@ -176,6 +174,10 @@ func parseClassTokens(content string) ([]classToken, error) {
 			}
 
 			name := content[i+2 : i+2+end]
+			if name == "" {
+				return nil, errors.New("empty POSIX character class")
+			}
+
 			tokens = append(tokens, classToken{class: name})
 			i += end + 4
 
@@ -190,13 +192,7 @@ func parseClassTokens(content string) ([]classToken, error) {
 			}
 
 			r, size = utf8.DecodeRuneInString(content[i:])
-			class := ""
-
-			if r == '-' {
-				class = escapedHyphenToken
-			}
-
-			tokens = append(tokens, classToken{class: class, r: r})
+			tokens = append(tokens, classToken{r: r, escaped: true})
 			i += size
 
 			continue
@@ -213,15 +209,8 @@ func parseClassTokens(content string) ([]classToken, error) {
 func classRanges(tokens []classToken) ([]runeRange, error) {
 	ranges := make([]runeRange, 0, len(tokens))
 	for i := 0; i < len(tokens); {
-		if tokens[i].class == escapedHyphenToken {
-			ranges = append(ranges, runeRange{start: tokens[i].r, end: tokens[i].r})
-			i++
-
-			continue
-		}
-
 		if tokens[i].class != "" {
-			if i+1 < len(tokens) && tokens[i+1].class == "" && tokens[i+1].r == '-' {
+			if i+2 < len(tokens) && isRangeOperator(tokens[i+1]) {
 				return nil, errors.New("POSIX class cannot be a range endpoint")
 			}
 
@@ -240,11 +229,11 @@ func classRanges(tokens []classToken) ([]runeRange, error) {
 			return nil, errors.New("slash is not allowed in a character class")
 		}
 
-		if i+2 < len(tokens) && tokens[i+1].class == "" && tokens[i+1].r == '-' && tokens[i+2].class != "" {
+		if i+2 < len(tokens) && isRangeOperator(tokens[i+1]) && tokens[i+2].class != "" {
 			return nil, errors.New("POSIX class cannot be a range endpoint")
 		}
 
-		if i+2 < len(tokens) && tokens[i+1].class == "" && tokens[i+1].r == '-' && tokens[i+2].class == "" {
+		if i+2 < len(tokens) && isRangeOperator(tokens[i+1]) && tokens[i+2].class == "" {
 			if tokens[i+2].r == '/' {
 				return nil, errors.New("slash is not allowed as a range endpoint")
 			}
@@ -264,6 +253,11 @@ func classRanges(tokens []classToken) ([]runeRange, error) {
 	}
 
 	return ranges, nil
+}
+
+// isRangeOperator reports whether token is an unescaped hyphen.
+func isRangeOperator(token classToken) bool {
+	return token.class == "" && token.r == '-' && !token.escaped
 }
 
 // asciiClassClosure adds the ASCII case-equivalence closure without changing non-ASCII ranges.
