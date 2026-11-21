@@ -18,32 +18,51 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
-* Strict pattern validation, Unicode code-point wildcards,
-  POSIX character classes, and bounded brace expansion.
-* Structured rule-line parsing, literal pattern quoting,
-  configurable extension rules, and action/source metadata on match results.
+* `ParseRulesLines` for structured rule sources.
+* `QuotePattern` for escaping literal paths.
+* `ExtensionRules` for configurable extension-based rules.
+* POSIX character classes and Unicode code-point wildcards.
+* UTF-8 BOM support in rule files.
+* `ProviderOptions.OverrideRules` for highest-priority rules.
+* `Provider.ForDir` and `DirMatcher` for reusable directory-local decisions.
+* Winning-rule source and file metadata in `MatchResult`.
 
 ### Changed
 
-* Matcher paths now require canonical valid UTF-8 relative virtual paths,
-  and invalid input returns `ErrInvalidPath`.
-* Pattern escaping is always enabled; `Matcher.Decide`,
-  `Included` and `Excluded` return validation errors.
-* Rules-file parsing preserves escapes and trailing tabs, bounds its input,
-  and includes physical line numbers in malformed-line errors.
-* Action and rule-source values use strict lowercase text tokens
-  in JSON and text encoding.
-* Adjacent recursive `**` components match
-  without introducing an extra separator.
-* Provider now uses `fs.FS` with explicit override,
-  directory and base policy layers;
-  `ForDir` prepares decisions without later filesystem access.
+* **Breaking**: paths must be canonical, relative, valid UTF-8 virtual paths.
+  Matcher decision methods now return validation errors.
+* **Breaking**: patterns containing internal `/` are relative to rule source.
+  Use `**/` for recursive matching.
+* **Breaking**: backslash escaping is always enabled.
+* **Breaking**: `MatchResult` uses action and source metadata
+  instead of boolean fields,
+  with `Included()`, `Excluded()` and `Matched()` methods.
+* **Breaking**: `NewProvider` accepts `fs.FS` instead of a native root path.
+  Root directory context is represented by `.`.
+* **Breaking**: `Action` uses lowercase text tokens
+  instead of numeric JSON values.
+* Malformed patterns and invalid options are rejected.
+* Preserve significant whitespace and escaped literals.
+* Rule parsing and brace expansion enforce resource limits.
+* `ExtensionRules` preserves case and escapes literal suffixes.
+
+### Fixed
+
+* Directory-only matching and inheritance.
+* Recursive wildcards and character-class matching across path boundaries.
+* Unicode matching and ASCII case-insensitive character classes.
+* Escaped prefixes and trailing-space handling.
+* Anchoring and directory-only semantics in brace alternatives.
+* Consistent single-entry and batch Provider decisions.
 
 ### Removed
 
-* `ParseExtensions` and `MergeRules`; use `ExtensionRules`
-  and standard slice concatenation instead.
-* Native-root Provider options, symlink checks and boolean batch helpers.
+* `MatcherOptions.EnableEscaping`.
+* `ProviderOptions.EnableSymlinkEscapeCheck`.
+  Filesystem containment is now the caller's responsibility.
+* `ParseExtensions` and `MergeRules`.
+* `Provider.IncludedInDir` and `Provider.ExcludedInDir`.
+* `ErrNilProvider`, `ErrPathOutsideRoot` and `ErrRulesPathOutsideRoot`.
 
 ## [0.3.0][] - 2026-08-07
 
