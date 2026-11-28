@@ -370,14 +370,23 @@ func compilePattern(pattern string, caseInsensitive bool) (compiledPattern, erro
 		return compiledPattern{}, errors.New("empty pattern")
 	}
 
-	bodyString := body.String()
-	anchoredBody := "^(?:" + bodyString + ")"
+	start := "^"
+	end := "$"
 
 	if componentOnly {
-		anchoredBody = `(?:^|[\s\S]*/)(?:` + bodyString + `)`
+		if dirOnly {
+			start = `(?:^|/)`
+		} else {
+			start = `(?:^|[\s\S]*/)`
+		}
 	}
 
-	re, err := regexp.Compile(anchoredBody + "$")
+	if dirOnly {
+		// Match any directory prefix in one pass by ending at its component boundary.
+		end = `(?:/|$)`
+	}
+
+	re, err := regexp.Compile(start + "(?:" + body.String() + ")" + end)
 	if err != nil {
 		return compiledPattern{}, err
 	}
@@ -412,28 +421,16 @@ func (p *compiledPattern) matches(candidate string, isDir bool) bool {
 		return p.matchesSimpleQuestion(candidate, isDir)
 
 	default:
-		if !p.dirOnly {
-			return p.re.MatchString(candidate)
-		}
-
-		if isDir && p.re.MatchString(candidate) {
-			return true
-		}
-
-		for end := strings.IndexByte(candidate, '/'); end >= 0; {
-			if p.re.MatchString(candidate[:end]) {
-				return true
+		if p.dirOnly && !isDir {
+			end := strings.LastIndexByte(candidate, '/')
+			if end < 0 {
+				return false
 			}
 
-			next := strings.IndexByte(candidate[end+1:], '/')
-			if next < 0 {
-				break
-			}
-
-			end += next + 1
+			candidate = candidate[:end]
 		}
 
-		return false
+		return p.re.MatchString(candidate)
 	}
 }
 

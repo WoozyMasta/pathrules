@@ -20,6 +20,7 @@ func TestMatcherPathAndDirectorySemantics(t *testing.T) {
 		path    string
 		isDir   bool
 		matched bool
+		fold    bool
 	}{
 		{pattern: "foo", path: "x/foo", isDir: false, matched: true},
 		{pattern: "foo", path: "x\ny/foo", isDir: false, matched: true},
@@ -41,6 +42,15 @@ func TestMatcherPathAndDirectorySemantics(t *testing.T) {
 		{pattern: "a/b*/", path: "a/b/file", isDir: false, matched: true},
 		{pattern: "a/[b]/", path: "a/b", isDir: false, matched: false},
 		{pattern: "a/[b]/", path: "a/b/file", isDir: false, matched: true},
+		{pattern: "[a-z]é?/", path: "Aé\n", matched: false, fold: true},
+		{pattern: "[a-z]é?/", path: "Aé\n", isDir: true, matched: true, fold: true},
+		{pattern: "[a-z]é?/", path: "x\ny/Aé界/file", matched: true, fold: true},
+		{pattern: "[a-z]é?/", path: "x/AÉ界/file", matched: false, fold: true},
+		{pattern: "[a-z]é?/", path: "x/Aé界-extra/file", matched: false, fold: true},
+		{pattern: "/[a-z]é?/", path: "x/Aé界/file", matched: false, fold: true},
+		{pattern: "[a-z]é?/", path: "x/Aé界", matched: false, fold: true},
+		{pattern: "root/[a]/*/", path: "root/a/file", matched: false},
+		{pattern: "root/[a]/*/", path: "root/a/sub/file", matched: true},
 		{pattern: "/docs/**", path: "docs/a/b.md", isDir: false, matched: true},
 		{pattern: "/docs/**", path: "docs", isDir: true, matched: false},
 		{pattern: "/**/.DS_Store", path: ".DS_Store", isDir: false, matched: true},
@@ -55,7 +65,10 @@ func TestMatcherPathAndDirectorySemantics(t *testing.T) {
 			matcher := newTestMatcher(
 				t,
 				[]Rule{{Action: ActionExclude, Pattern: test.pattern}},
-				MatcherOptions{EnableBraceExpansion: strings.Contains(test.pattern, "{")},
+				MatcherOptions{
+					EnableBraceExpansion: strings.Contains(test.pattern, "{"),
+					CaseInsensitive:      test.fold,
+				},
 			)
 			assertMatch(t, matcher, test.path, test.isDir, test.matched)
 		})
@@ -87,9 +100,15 @@ func TestMatcherDoubleStarSemantics(t *testing.T) {
 		{pattern: "a/**/", path: "a/file", isDir: false, matched: false},
 		{pattern: "a/**/", path: "a/sub", isDir: true, matched: true},
 		{pattern: "a/**/", path: "a/sub/file", isDir: false, matched: true},
+		{pattern: "**/", path: "file", matched: false},
+		{pattern: "**/", path: "dir/file", matched: true},
 		{pattern: "**", path: "x/y", isDir: false, matched: true},
 		{pattern: "/**", path: "x/y", isDir: false, matched: true},
 		{pattern: "a/**/b", path: "a/x\ny/b", isDir: false, matched: true},
+		{pattern: "a/**/[b]/", path: "a/b/file", matched: true},
+		{pattern: "a/**/[b]/", path: "a/x\ny/b/file", matched: true},
+		{pattern: "a/**/[b]/", path: "a/x/b", matched: false},
+		{pattern: "a/**/[b]/", path: "a/x/beta/file", matched: false},
 	}
 	for _, test := range tests {
 		t.Run(test.pattern+"/"+test.path, func(t *testing.T) {
