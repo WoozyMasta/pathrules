@@ -648,6 +648,58 @@ func TestMatcherResourceLimits(t *testing.T) {
 	}
 }
 
+// TestMatcherCompilationBudget verifies that all rules share the compilation limits.
+func TestMatcherCompilationBudget(t *testing.T) {
+	t.Parallel()
+
+	const braceGroups = 8 // Eight binary groups yield 256 alternatives.
+
+	opts := MatcherOptions{EnableBraceExpansion: true}
+
+	t.Run("patterns", func(t *testing.T) {
+		t.Parallel()
+
+		const ruleCount = maxCompiledPatterns / maxBraceExpansions
+
+		pattern := strings.Repeat("{a,b}", braceGroups)
+		rules := make([]Rule, ruleCount+1)
+
+		for i := range ruleCount {
+			rules[i] = Rule{Action: ActionExclude, Pattern: pattern}
+		}
+
+		matcher := newTestMatcher(t, rules[:ruleCount], opts)
+
+		result := assertMatch(t, matcher, strings.Repeat("b", braceGroups), false, true)
+		if result.RuleIndex != ruleCount-1 {
+			t.Fatalf("winning rule=%d, want %d", result.RuleIndex, ruleCount-1)
+		}
+
+		rules[ruleCount] = Rule{Action: ActionExclude, Pattern: "x"}
+		if matcher, err := NewMatcher(rules, opts); matcher != nil || !errors.Is(err, ErrLimitExceeded) {
+			t.Fatalf("one pattern over budget: matcher non-nil=%t, error=%v", matcher != nil, err)
+		}
+	})
+
+	t.Run("bytes", func(t *testing.T) {
+		t.Parallel()
+
+		const prefixBytes = maxCompiledPatternBytes/maxBraceExpansions - braceGroups
+
+		prefix := strings.Repeat("é", prefixBytes/len("é"))
+		direct := Rule{Action: ActionExclude, Pattern: "x"}
+		expanded := Rule{Action: ActionExclude, Pattern: prefix + strings.Repeat("{a,b}", braceGroups)}
+		matcher := newTestMatcher(t, []Rule{expanded}, opts)
+		assertMatch(t, matcher, prefix+strings.Repeat("a", braceGroups), false, true)
+
+		for _, rules := range [][]Rule{{direct, expanded}, {expanded, direct}} {
+			if matcher, err := NewMatcher(rules, opts); matcher != nil || !errors.Is(err, ErrLimitExceeded) {
+				t.Fatalf("one byte over budget: matcher non-nil=%t, error=%v", matcher != nil, err)
+			}
+		}
+	})
+}
+
 // newTestMatcher constructs a matcher and fails the current test on error.
 func newTestMatcher(t *testing.T, rules []Rule, options MatcherOptions) *Matcher {
 	t.Helper()

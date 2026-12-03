@@ -68,6 +68,7 @@ func compileRule(
 	rule Rule,
 	opts MatcherOptions,
 	patterns []compiledPattern,
+	remainingBytes *int,
 ) (compiledRule, []compiledPattern, error) {
 	if !rule.Action.valid() {
 		return compiledRule{}, patterns, fmt.Errorf("%w: unsupported action %d", ErrInvalidRule, rule.Action)
@@ -93,18 +94,17 @@ func compileRule(
 		return compiledRule{}, patterns, fmt.Errorf("%w: %w", ErrInvalidPattern, err)
 	}
 
-	var alternatives []string
+	var groups []braceGroup
 
+	count, size := 1, len(pattern)
 	if opts.EnableBraceExpansion && strings.IndexByte(pattern, '{') >= 0 {
-		var groups []braceGroup
-
 		groups, err = findBraceGroups(pattern)
 		if err != nil {
 			return compiledRule{}, patterns, err
 		}
 
 		if len(groups) > 0 {
-			alternatives, err = expandBraceGroups(pattern, groups)
+			count, size, err = braceExpansionSize(pattern, groups)
 			if err != nil {
 				return compiledRule{}, patterns, err
 			}
@@ -112,8 +112,31 @@ func compileRule(
 	}
 
 	start := len(patterns)
-	if len(alternatives) == 0 {
-		item, err := compilePattern(pattern, opts.CaseInsensitive)
+	if count > maxCompiledPatterns-start {
+		return compiledRule{}, patterns, fmt.Errorf(
+			"%w: matcher patterns exceed %d",
+			ErrLimitExceeded,
+			maxCompiledPatterns,
+		)
+	}
+
+	if size > *remainingBytes {
+		return compiledRule{}, patterns, fmt.Errorf(
+			"%w: matcher patterns exceed %d total bytes",
+			ErrLimitExceeded,
+			maxCompiledPatternBytes,
+		)
+	}
+
+	*remainingBytes -= size
+
+	alternatives := []string{pattern}
+	if len(groups) > 0 {
+		alternatives = cartesianExpand(pattern, groups, count)
+	}
+
+	for _, alternative := range alternatives {
+		item, err := compilePattern(alternative, opts.CaseInsensitive)
 		if err != nil {
 			return compiledRule{}, patterns, fmt.Errorf(
 				"%w: pattern %q: %w",
@@ -124,25 +147,11 @@ func compileRule(
 		}
 
 		patterns = append(patterns, item)
-	} else {
-		for _, alternative := range alternatives {
-			item, err := compilePattern(alternative, opts.CaseInsensitive)
-			if err != nil {
-				return compiledRule{}, patterns, fmt.Errorf(
-					"%w: pattern %q: %w",
-					ErrInvalidPattern,
-					rule.Pattern,
-					err,
-				)
-			}
-
-			patterns = append(patterns, item)
-		}
 	}
 
 	return compiledRule{
-		patternStart: uint32(start),         //nolint:gosec // Bounded by maxRules * maxBraceExpansions.
-		patternEnd:   uint32(len(patterns)), //nolint:gosec // Bounded by maxRules * maxBraceExpansions.
+		patternStart: uint32(start),         //nolint:gosec // Bounded by maxCompiledPatterns.
+		patternEnd:   uint32(len(patterns)), //nolint:gosec // Bounded by maxCompiledPatterns.
 		action:       rule.Action,
 	}, patterns, nil
 }

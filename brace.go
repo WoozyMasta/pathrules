@@ -31,25 +31,35 @@ func expandBraces(pattern string) ([]string, error) {
 		return []string{pattern}, nil
 	}
 
-	return expandBraceGroups(pattern, groups)
-}
-
-// expandBraceGroups checks resource limits and expands already parsed groups.
-func expandBraceGroups(pattern string, groups []braceGroup) ([]string, error) {
-	total := 1
-	for _, group := range groups {
-		if len(group.alts) > maxBraceExpansions/total {
-			return nil, fmt.Errorf("%w: brace alternatives exceed %d", ErrLimitExceeded, maxBraceExpansions)
-		}
-
-		total *= len(group.alts)
-	}
-
-	if expandedBytes(pattern, groups, total) > maxExpandedPatternBytes {
-		return nil, fmt.Errorf("%w: expanded patterns exceed %d total bytes", ErrLimitExceeded, maxExpandedPatternBytes)
+	total, _, err := braceExpansionSize(pattern, groups)
+	if err != nil {
+		return nil, err
 	}
 
 	return cartesianExpand(pattern, groups, total), nil
+}
+
+// braceExpansionSize validates per-rule limits before allocating expanded text.
+func braceExpansionSize(pattern string, groups []braceGroup) (count, size int, err error) {
+	count = 1
+	for _, group := range groups {
+		if len(group.alts) > maxBraceExpansions/count {
+			return 0, 0, fmt.Errorf("%w: brace alternatives exceed %d", ErrLimitExceeded, maxBraceExpansions)
+		}
+
+		count *= len(group.alts)
+	}
+
+	size = expandedBytes(pattern, groups, count)
+	if size > maxExpandedPatternBytes {
+		return 0, 0, fmt.Errorf(
+			"%w: expanded patterns exceed %d total bytes",
+			ErrLimitExceeded,
+			maxExpandedPatternBytes,
+		)
+	}
+
+	return count, size, nil
 }
 
 // expandedBytes computes the total expanded size without materializing alternatives.

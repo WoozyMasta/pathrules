@@ -6,6 +6,13 @@ package pathrules
 
 import "fmt"
 
+const (
+	// maxCompiledPatterns caps the total alternatives, including rules without braces.
+	maxCompiledPatterns = maxRules
+	// maxCompiledPatternBytes caps the combined text of all compiled alternatives.
+	maxCompiledPatternBytes = 1 << 20
+)
+
 // Matcher evaluates path decisions against compiled ordered rules.
 type Matcher struct {
 	compiled        []compiledRule    // compiled preserves source rule order and provenance indices.
@@ -15,6 +22,8 @@ type Matcher struct {
 }
 
 // NewMatcher compiles ordered rules into matcher.
+// It returns [ErrLimitExceeded] if the rules produce more than 16,384 patterns
+// or more than 1 MiB of pattern text after escape normalization and brace expansion.
 func NewMatcher(rules []Rule, opts MatcherOptions) (*Matcher, error) {
 	opts.applyDefaults()
 
@@ -28,9 +37,10 @@ func NewMatcher(rules []Rule, opts MatcherOptions) (*Matcher, error) {
 
 	compiled := make([]compiledRule, 0, len(rules))
 	patterns := make([]compiledPattern, 0, len(rules))
+	remainingBytes := maxCompiledPatternBytes
 
 	for i, rule := range rules {
-		cr, compiledPatterns, err := compileRule(rule, opts, patterns)
+		cr, compiledPatterns, err := compileRule(rule, opts, patterns, &remainingBytes)
 		if err != nil {
 			return nil, fmt.Errorf("rule %d: %w", i, err)
 		}
