@@ -44,7 +44,7 @@ type compiledRule struct {
 // compiledPattern matches one validated pattern alternative.
 type compiledPattern struct {
 	re            *regexp.Regexp // re handles patterns that are not safely specialized.
-	text          string         // text stores a literal path or simple-star prefix.
+	text          string         // text stores a literal path or a glob/regexp prefix.
 	suffix        string         // suffix is the literal suffix after the simple wildcard.
 	prefixTokens  []globToken    // prefixTokens stores rune-aware glob tokens before the star.
 	suffixTokens  []globToken    // suffixTokens stores rune-aware glob tokens after the star.
@@ -333,6 +333,25 @@ func compilePattern(pattern string, caseInsensitive bool) (compiledPattern, erro
 		}, nil
 	}
 
+	// Keep the separator in the literal prefix so the regexp starts at a component boundary.
+	var prefix strings.Builder
+
+	for len(components) > 1 {
+		literal, ok := literalComponent(components[0])
+		if !ok {
+			break
+		}
+
+		if caseInsensitive {
+			literal = asciiLower(literal)
+		}
+
+		prefix.WriteString(literal)
+		prefix.WriteByte('/')
+
+		components = components[1:]
+	}
+
 	var body strings.Builder
 
 	leadingDoubleStar := false
@@ -400,7 +419,7 @@ func compilePattern(pattern string, caseInsensitive bool) (compiledPattern, erro
 		return compiledPattern{}, err
 	}
 
-	return compiledPattern{kind: patternRegexp, dirOnly: dirOnly, re: re}, nil
+	return compiledPattern{kind: patternRegexp, dirOnly: dirOnly, re: re, text: prefix.String()}, nil
 }
 
 // matches reports whether a candidate path matches this pattern.
@@ -439,7 +458,11 @@ func (p *compiledPattern) matches(candidate string, isDir bool) bool {
 			candidate = candidate[:end]
 		}
 
-		return p.re.MatchString(candidate)
+		if !strings.HasPrefix(candidate, p.text) {
+			return false
+		}
+
+		return p.re.MatchString(candidate[len(p.text):])
 	}
 }
 
