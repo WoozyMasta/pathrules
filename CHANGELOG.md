@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning][].
 ### Removed
 -->
 
-## Unreleased
+## [0.4.0][] - 2026-12-09
 
 ### Added
 
@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning][].
 * `ParseExtensions` and `MergeRules`.
 * `Provider.IncludedInDir` and `Provider.ExcludedInDir`.
 * `ErrNilProvider`, `ErrPathOutsideRoot` and `ErrRulesPathOutsideRoot`.
+
+[0.4.0]: https://github.com/WoozyMasta/pathrules/compare/v0.3.0...v0.4.0
 
 ## [0.3.0][] - 2026-08-07
 
